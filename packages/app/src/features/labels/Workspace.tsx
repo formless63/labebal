@@ -1,5 +1,6 @@
 "use client";
 import { useEffect } from "react";
+import { WelcomeHint } from "../onboarding/GettingStarted";
 import { useLibrary } from "./api";
 import { LabelEditor } from "./LabelEditor";
 import { LabelList } from "./LabelList";
@@ -24,6 +25,7 @@ export function Workspace() {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {p.error && <p className="bg-destructive/10 px-4 py-2 text-sm">{p.error}</p>}
+      <WelcomeHint />
       <Toolbar />
       {isLoading && <p className="m-auto text-muted-foreground">Loading library…</p>}
       {error && <p className="m-auto text-destructive">Could not load the library: {String(error)}</p>}

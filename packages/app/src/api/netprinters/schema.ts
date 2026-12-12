@@ -8,7 +8,7 @@ export const host = z
   .max(253)
   .regex(
     /^(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$|^\d{1,3}(?:\.\d{1,3}){3}$|^\[?[0-9a-fA-F:]+\]?$/,
-    "Enter a host name or IP address, e.g. 192.168.1.50",
+    "Enter a host name or IP address, e.g. 192.0.2.50",
   );
 export const port = z.number().int().min(1).max(65535);
 export const thermal = z.enum(["direct", "transfer", "both"]);

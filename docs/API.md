@@ -251,7 +251,7 @@ no credentials in the URL, no `localhost` / single-label / `.local` /
 connect time, so private, loopback, link-local (169.254.x, cloud metadata),
 CGNAT, multicast and IPv4-mapped / NAT64 forms are refused. To allow LAN
 services (n8n, a NAS) set `LABEBAL_FETCH_ALLOW` to a comma list of host names,
-IPs or IPv4 CIDRs (`n8n.lan,192.168.1.20,10.0.0.0/8`; `*` disables the check).
+IPs or IPv4 CIDRs (`relay.example.org,192.0.2.20,198.51.100.0/24`; `*` disables the check).
 
 ### Background jobs
 
@@ -354,20 +354,20 @@ curl -X POST --data-binary @labebal.zip "$LABEBAL/api/backup/restore?mode=replac
 
 ### Packs
 
-See [packs](PACKS.md). Changes need the `admin` role (reset: `editor`); viewers can list, refresh and export.
+See [packs](PACKS.md). Administrators manage and refresh sources. Editors can reset items. Viewers can list installed packs and export.
 `GET /api/library` leaves out templates / labels of disabled packs and adds
 `packs: { packs: [{ id, name, version, enabled }], items: { "template:<id>" | "label:<id>": { pack, changed } } }`.
 
 | Method | Path | |
 | --- | --- | --- |
-| GET | `/api/packs` | `{ sources, installed }`: sources with their cached listing (packs, versions, templates + labels for previews; `hasToken`, `account: { id, login } \| null`, never a token) and installed packs (counts, `changed`, `deleted`, `available` newer version, `skipped` version, `dependents`). |
+| GET | `/api/packs` | `{ sources, installed }`: cached listings with templates, labels and a `reviewId`. Remote source details require admin access. Connected account IDs and logins are visible only to their owner. Tokens are never returned. The response includes installed packs (counts, `changed`, `deleted`, `available` newer version, `skipped` version, `dependents`). |
 | POST | `/api/packs/sources` | Add a source `{ input, token?, accountId? }`: a URL to a manifest / collection / bundle, or GitHub `owner/repo[/path][@ref]`. `accountId` (one of the caller's connected GitHub accounts; GitHub sources only) reads it through the GitHub API with that account instead of a pasted token, pinned to the commit seen at the last check. Read before saving; `400 { error }` when nothing usable is there. |
 | PATCH / DELETE | `/api/packs/sources/:id` | `{ token?, name?, accountId? }` (`token: null` clears, `accountId: null` stops using an account) / forget the source (installed packs stay). The built-in source can't be changed. |
 | POST | `/api/packs/check-updates` | Admin. `{ force? }`: re-check sources older than `LABEBAL_PACK_CHECK_MINUTES` (all with `force`; GitHub sources with an account: commit SHA + ETag first, 304 = no re-read), then `[{ packId, name, from, to, sourceId, sourceName, added, removed, changed, kept }]` for installed packs with a newer, not skipped version: a dry run of the update planner over templates and labels (`kept`: changed here, `reason: changed` = the pack changed it too, `removed` = gone from the pack but kept as yours). Items are `{ kind, id, name }`. |
 | GET | `/api/packs/installed/:id/preview` | Admin. The same dry run with `before` / `after` documents per item and `templates` / `templatesBefore` (id -> Template) for previews; 404 when no newer version. |
 | POST | `/api/packs/installed/:id/skip` | Admin. `{ version }` stops update prompts for that version (`null` clears). |
-| POST | `/api/packs/sources/:id/refresh` | Re-read the listing (errors land in `lastError`). |
-| POST | `/api/packs/install` | `{ sourceId, packId, labelIds? }` -> `{ pack, inserted, updated, unchanged, adopted, kept, conflicts, removed, detached, warnings }`. |
+| POST | `/api/packs/sources/:id/refresh` | Admin. Re-read the listing (errors land in `lastError`). |
+| POST | `/api/packs/install` | `{ sourceId, packId, labelIds?, reviewId? }` checks the supplied review ID against the latest listing before a first install. Returns `{ pack, inserted, updated, unchanged, adopted, kept, conflicts, removed, detached, warnings }`. |
 | GET | `/api/packs/installed/:id` | Removal plan: `{ remove, changed: [{ kind, id, name, reason: changed\|used }], dependents }`. |
 | PATCH | `/api/packs/installed/:id` | `{ enabled }`: disabled packs are hidden, not deleted. |
 | POST | `/api/packs/installed/:id/update` | Refresh the source and update (same result as install). |

@@ -92,6 +92,20 @@
       "when": 1797036351557,
       "tag": "0012_recovery",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1797043424316,
+      "tag": "0013_stations",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1797044561330,
+      "tag": "0014_automation",
+      "breakpoints": true
     }
   ]
 }

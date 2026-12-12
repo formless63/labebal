@@ -22,7 +22,7 @@ vi.mock("./print-storage", () => ({
   beginRun: vi.fn(), checkpoint: vi.fn(), finishRun: vi.fn(),
   withRunLock: (_id: string, run: () => Promise<void>) => run(),
 }));
-vi.mock("../netprinters/api", () => ({
+vi.mock("../netprinters/transport", () => ({
   fetchNetStatus: async () => ({ reachable: true, remaining: 5, queued: 1 }),
   netModel: () => "test",
 }));

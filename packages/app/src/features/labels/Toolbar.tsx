@@ -3,6 +3,7 @@ import { useCan } from "../auth/me-client";
 import { IconAlertTriangle, IconPlugConnectedX, IconX } from "@tabler/icons-react";
 import { toast } from "sonner";
 import { THERMAL_NAMES, mediaKindById, thermalFor } from "@labebal/core";
+import { useDetectedRoll } from "../printers/rolls";
 import { usePrinterTargets } from "../printers/targets";
 import { Hint } from "../printers/ui";
 import { Button } from "../../components/ui/button";
@@ -91,6 +92,7 @@ export function PrinterStatus() {
   useEffect(() => {
     if (p.model) setPrinter(p.model);
   }, [p.model, setPrinter]);
+  useDetectedRoll(p);
   // Printers that report their tape (Brother): match size, stock and text colour to it.
   useEffect(() => {
     if (p.model && p.media) applyLoadedTape(p.model, p.media);
@@ -134,7 +136,7 @@ export function Toolbar() {
   return (
     <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-b px-4 py-2">
       <Field label="Printer">
-        <Pick value={settings.printer} onChange={pickPrinter} options={printers.map((p) => ({ value: p.model, label: p.name }))} />
+        <Pick value={settings.printer} onChange={pickPrinter} options={printers.map((p) => ({ value: p.model, label: p.name + (p.unverified ? " · unverified" : "") }))} />
       </Field>
       <Field label="Label size">
         <SizePicker />

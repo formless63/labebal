@@ -3,16 +3,19 @@ import { useStationPreferences } from "../features/station/preferences";
 import { useStationMetrics } from "../features/station/metrics";
 import { writeLocal } from "../features/station/local";
 import { Suspense } from "react";
-import { Link } from "../lib/router";
-import { usePathname } from "../lib/router";
+import { Link, usePathname, useRouter } from "../lib/router";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import {
   IconCloudOff,
+  IconAutomation,
   IconDeviceMobile,
+  IconDeviceTablet,
   IconDatabase,
   IconHistory,
   IconInbox,
   IconLayoutDashboard,
   IconLayoutGrid,
+  IconMenu2,
   IconPackages,
   IconPhoto,
   IconPrinter,
@@ -23,7 +26,7 @@ import { Logo } from "./logo";
 import { PrinterStatus } from "../features/labels/Toolbar";
 import { InboxBadge } from "../features/inbox/InboxBadge";
 import { ScanButton } from "../features/scan/ScanDialog";
-import { UserBadge } from "../features/auth/me-client";
+import { UserBadge, useCan } from "../features/auth/me-client";
 import { PwaSetup, useOnline } from "../features/pwa/PwaSetup";
 import { useHistoryStatus, flushHistoryQueue } from "../features/pwa/history-queue";
 import { PackUpdateNotice } from "../features/packs/UpdateNotice";
@@ -33,6 +36,8 @@ export const NAV = [
   { href: "/", label: "Print", icon: IconPrinter },
   { href: "/quick", label: "Quick print", icon: IconDeviceMobile },
   { href: "/boards", label: "Boards", icon: IconLayoutDashboard },
+  { href: "/stations", label: "Stations", icon: IconDeviceTablet },
+  { href: "/automation", label: "Automation", icon: IconAutomation },
   { href: "/templates", label: "Templates", icon: IconLayoutGrid },
   { href: "/data", label: "Data", icon: IconDatabase },
   { href: "/runs", label: "Stock runs", icon: IconPackages },
@@ -44,29 +49,51 @@ export const NAV = [
 
 /** Nav links; reads the pathname, so it sits in a Suspense boundary (dynamic routes can't prerender it). */
 function NavLinks({ path }: { path: string | null }) {
+  const admin = useCan("admin");
+  const router = useRouter();
+  const destinations = NAV.filter(({ href }) => (href !== "/stations" && href !== "/automation") || admin);
+  const rememberWorkspace = (href: string) => {
+    if (href === "/" && window.matchMedia("(max-width: 767px)").matches) writeLocal("phone", "workspace");
+  };
   const active = (href: string) => path !== null && (href === "/" ? path === "/" : path.startsWith(href));
   return (
     <>
-      {NAV.map(({ href, label, icon: Icon }) => (
+      <DropdownMenu>
+        <DropdownMenuTrigger aria-label="Navigation menu" className="flex size-9 items-center justify-center rounded-md hover:bg-accent focus-visible:inset-ring-2 focus-visible:inset-ring-ring @[34rem]:hidden">
+          <IconMenu2 className="size-5" aria-hidden />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent className="w-48" aria-label="Main navigation">
+          {destinations.map(({ href, label, icon: Icon }) => (
+            <DropdownMenuItem key={href} className="min-h-10 gap-3 px-3 aria-[current=page]:font-semibold"
+              aria-current={active(href) ? "page" : undefined}
+              onSelect={() => {
+                rememberWorkspace(href);
+                router.push(href);
+              }}>
+              <Icon aria-hidden /> {label}
+              {href === "/inbox" && <InboxBadge />}
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuContent>
+      </DropdownMenu>
+      {destinations.map(({ href, label, icon: Icon }) => (
         <Link
           key={href}
-          onClick={() => {
-            if (href === "/" && window.matchMedia("(max-width: 767px)").matches) writeLocal("phone", "workspace");
-          }}
+          onClick={() => rememberWorkspace(href)}
           href={href}
           aria-current={active(href) ? "page" : undefined}
           title={label}
           aria-label={label}
           className={cn(
-            "relative flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1.5 text-sm text-muted-foreground hover:bg-accent hover:text-foreground",
+            "relative hidden shrink-0 items-center gap-1.5 rounded-md px-2 py-1.5 text-sm text-muted-foreground hover:bg-accent hover:text-foreground",
             active(href) && "bg-accent text-foreground",
             // Phones get the highlighted "Quick print" chip instead (see AppShell).
-            href === "/quick" && "hidden md:flex",
+            href === "/quick" ? "md:@[34rem]:flex" : "@[34rem]:flex",
           )}
         >
           <Icon className="size-4" aria-hidden />
           {/* When the names don't fit: icons, with the current page named. */}
-          <span className={cn(!active(href) && "hidden @[52rem]:inline")}>{label}</span>
+          <span className={cn(!active(href) && "hidden @[60rem]:inline")}>{label}</span>
           {href === "/inbox" && <InboxBadge />}
         </Link>
       ))}
@@ -118,7 +145,7 @@ export function AppShell({ children, chrome = "full", serviceWorker }: { childre
         Skip to content
       </a>
       <PwaSetup serviceWorker={serviceWorker} />
-      <header className="flex flex-wrap items-center gap-2 border-b bg-card px-2 py-2 sm:gap-4 sm:px-4">
+      <header className="flex flex-wrap items-center gap-1 border-b bg-card px-2 py-2 sm:gap-4 sm:px-4">
         {full && (
           <div className="flex shrink-0 items-center gap-1.5">
             <Link href="/" className="flex items-center" aria-label="labebal home">
@@ -134,9 +161,9 @@ export function AppShell({ children, chrome = "full", serviceWorker }: { childre
         )}
         {/* Phones and tablets: the touch-friendly print view. */}
         <Link href="/quick" className="flex shrink-0 items-center gap-1.5 rounded-md bg-primary px-2.5 py-1.5 text-sm text-primary-foreground md:hidden">
-          <IconDeviceMobile className="size-4" aria-hidden /> Quick print
+          <IconDeviceMobile className="hidden size-4 min-[26rem]:block" aria-hidden /> Quick print
         </Link>
-        <nav aria-label="Main" className="@container flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto">
+        <nav aria-label="Main" className="@container flex min-w-9 flex-1 items-center gap-0.5 overflow-x-auto">
           <Suspense fallback={<NavLinks path={null} />}>
             <ActiveNavLinks />
           </Suspense>

@@ -20,7 +20,7 @@ import { ScrollArea } from "../../components/ui/scroll-area";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../../components/ui/tabs";
 import { useCan } from "../auth/me-client";
 import { json, send } from "../data/api";
-import { TemplateThumb } from "../templates/TemplateThumb";
+import { PackThumb } from "./PackThumb";
 import { PACKS_KEY, usePackActions } from "./api";
 import type { PackUpdatePreview, PackUpdateSummary, UpdateItemView } from "./types";
 import { apiRoot } from "../../lib/base";
@@ -115,10 +115,10 @@ export function PackUpdateNotice() {
 function Thumb({ item, side, preview }: { item: UpdateItemView; side: "before" | "after"; preview: PackUpdatePreview }) {
   const doc = item[side];
   if (!doc) return <div className="flex h-14 w-24 items-center justify-center rounded bg-muted text-xs text-muted-foreground">—</div>;
-  if (item.kind === "template") return <TemplateThumb template={doc as Template} maxW={140} maxH={56} title={doc.name} />;
+  if (item.kind === "template") return <PackThumb template={doc as Template} maxW={140} maxH={56} title={doc.name} />;
   const l = doc as LabelDoc;
   const t = (side === "before" ? (preview.templatesBefore?.[l.templateId] ?? preview.templates?.[l.templateId]) : (preview.templates?.[l.templateId] ?? preview.templatesBefore?.[l.templateId])) ?? null;
-  return t ? <TemplateThumb template={t} label={l} maxW={140} maxH={56} title={l.name} /> : <div className="h-14 w-24 rounded bg-muted" />;
+  return t ? <PackThumb template={t} label={l} maxW={140} maxH={56} title={l.name} /> : <div className="h-14 w-24 rounded bg-muted" />;
 }
 
 /** Review an update: items by category with previews (before / after for changes). */

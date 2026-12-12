@@ -1,6 +1,6 @@
 "use client";
 /** Icon search and the icon source the core renderer draws from (SVGs from /api/icons/<id>, any set). */
-import { setIconSource } from "@labebal/core";
+import { assetRequest, setIconSource } from "@labebal/core";
 import { apiRoot } from "../../lib/base";
 
 export const iconsApi = () => `${apiRoot()}/icons`;
@@ -54,7 +54,7 @@ export function registerIconSource() {
   setIconSource(async (id, filled) => {
     for (let attempt = 0; ; attempt++) {
       try {
-        const res = await fetch(iconUrl(id, filled));
+        const res = await fetch(iconUrl(id, filled), assetRequest());
         if (res.ok) return await res.text();
         // Unknown icon: no point asking again. Server busy or restarting: try again.
         if (res.status < 500 || attempt >= 2) throw Object.assign(new Error(`icon ${id}: ${res.status}`), { final: true });

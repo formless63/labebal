@@ -158,6 +158,10 @@ export async function restoreBackup(bytes: Uint8Array, mode: RestoreMode, dryRun
     // a range reserved after the snapshot or forget a newer scope.
     const tables = sql.join(owned.map((name) => sql`only ${ident(name)}`), sql`, `);
     await tx.execute(sql`lock table ${tables} in access exclusive mode`);
+    // A database restore must never forget a claimed physical print or
+    // overwrite a station while a browser could still be sending one.
+    if ((await q(tx, sql`select 1 from label_station_receipts where status in ('pending', 'uncertain') limit 1`)).length)
+      throw new Error("Finish or resolve outstanding station prints before restoring.");
     const priorDefs = mode === "replace" ? await tx.select().from(schema.counters) : [];
     const floors = new Map<string, { counterId: string; scopeKey: string; next: number }>();
     function remember(row: BackupRow, next: number, existing = false) {
@@ -175,7 +179,10 @@ export async function restoreBackup(bytes: Uint8Array, mode: RestoreMode, dryRun
       union all
       select counter_id, scope_key, max(last) + 1 as next from label_counter_log group by counter_id, scope_key`))
       remember(row, Number(row.next), true);
-    if (mode === "replace") await tx.execute(sql`truncate ${tables} restrict`);
+    if (mode === "replace") {
+      const replaceable = owned.filter((name) => name !== getTableName(schema.stationReceipts));
+      await tx.execute(sql`truncate ${sql.join(replaceable.map((name) => sql`only ${ident(name)}`), sql`, `)} restrict`);
+    }
     for (const name of plan.tables) {
       const info = infos.find((t) => t.name === name)!;
       const backupCols = new Set(data.manifest.tables.find((t) => t.name === name)!.columns.map((c) => c.name));
@@ -188,6 +195,11 @@ export async function restoreBackup(bytes: Uint8Array, mode: RestoreMode, dryRun
         const batch = list.slice(i, i + BATCH).map((r) => {
           const o: BackupRow = {};
           for (const c of cols) o[c.name] = r[c.name] instanceof Uint8Array ? bytesToHex(r[c.name] as Uint8Array) : r[c.name];
+          if (name === getTableName(schema.stations)) {
+            o.revision = crypto.randomUUID();
+            o.last_seen = null;
+          }
+          if (name === getTableName(schema.stationReceipts) && o.status === "pending") o.status = "uncertain";
           return o;
         });
         const res = await tx.execute(
@@ -197,6 +209,9 @@ export async function restoreBackup(bytes: Uint8Array, mode: RestoreMode, dryRun
       }
       restored[name] = n;
     }
+    // Imported data must never trigger a physical job, including merge restores.
+    await tx.update(schema.automationRules).set({ enabled: false, revision: sql`gen_random_uuid()::text`, state: null, issue: "Paused after restore. Preview before enabling." });
+    await tx.update(schema.automationJobs).set({ status: "cancelled" }).where(sql`status = 'queued'`);
     for (let i = 0; i < priorDefs.length; i += BATCH)
       await tx.insert(schema.counters).values(priorDefs.slice(i, i + BATCH)).onConflictDoNothing();
     const paused = [...floors.values()].map((v) => ({ ...v, recovery: "paused" as const }));

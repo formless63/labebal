@@ -4,6 +4,9 @@
  * whichever is lower), ribbon, detected size, and a one-click "use this roll".
  * Silent when the printer has no RFID or no tag.
  */
+import { toast } from "sonner";
+import { canLearn, forgetRoll, selectRoll } from "../printers/rolls";
+import { Link } from "../../lib/router";
 import { IconRefresh, IconTag } from "@tabler/icons-react";
 import { consumableKey, matchRoll, materialById, printerFor, sizeById, usageEstimate, usageLevel } from "@labebal/core";
 import { Button } from "../../components/ui/button";
@@ -20,10 +23,8 @@ export function RollStatus({ connectionId, compact }: { connectionId?: string; c
   const p = (connectionId ? list.find((x) => x.id === connectionId) : list[0]) ?? list[0];
   const primary = p === list[0];
   const settings = useLabelStore((s) => s.settings);
-  const setSettings = useLabelStore((s) => s.setSettings);
-  const setPrinter = useLabelStore((s) => s.setPrinter);
   const usage = usePrinterStore((s) => s.usage);
-  const saveProfile = usePrinterStore((s) => s.saveProfile);
+  const profiles = usePrinterStore((s) => s.profiles);
   if (!p?.connected || !p.model) return null;
   const roll = p.roll;
   const printer = printerFor(p.model);
@@ -52,22 +53,16 @@ export function RollStatus({ connectionId, compact }: { connectionId?: string; c
   const match = matchRoll(roll, printer, settings.learnedRolls);
   const size = match ? sizeById(match.sizeId) : undefined;
   const key = printerKey(p);
-  const inUse = primary
-    ? size && settings.sizeId === size.id && (!match?.materialId || match.materialId === settings.material)
-    : size && usePrinterStore.getState().profiles[key ?? ""]?.sizeId === size.id;
-
-  const remember = (sizeId: string, materialId?: string) =>
-    setSettings({ learnedRolls: { ...(settings.learnedRolls ?? {}), [roll.barcode]: { sizeId, ...(materialId ? { materialId } : {}) } } });
-  const useRoll = () => {
-    if (!size) return;
-    if (primary) {
-      if (settings.printer !== printer.model) setPrinter(printer.model);
-      setSettings({ sizeId: size.id, ...(match?.materialId ? { material: match.materialId } : {}) });
-    } else if (key) {
-      saveProfile(key, { model: printer.model, sizeId: size.id, ...(match?.materialId ? { material: match.materialId } : {}) });
-    }
-    remember(size.id, match?.materialId);
-  };
+  const profile = key ? profiles[key] : undefined;
+  const selected = primary && settings.printer === printer.model ? settings : profile;
+  const inUse = size && selected?.sizeId === size.id && (!match?.materialId || match.materialId === selected.material);
+  const learned = settings.learnedRolls?.[roll.barcode];
+  function apply(sizeId: string, material: string) {
+    try {
+      selectRoll(p, primary, sizeId, material, true);
+      toast.success("Roll selected");
+    } catch (e) { toast.error((e as Error).message); }
+  }
 
   return (
     <Popover>
@@ -97,10 +92,10 @@ export function RollStatus({ connectionId, compact }: { connectionId?: string; c
               {match?.sure ? "This roll is" : "Looks like"} <b>{size.name}</b>
               {match?.materialId ? ` ${materialById(match.materialId).name.toLowerCase()}` : ""} labels.
             </p>
-            {inUse ? (
+            {inUse && match?.sure ? (
               <p className="text-xs text-muted-foreground">Already selected.</p>
             ) : (
-              <Button size="sm" onClick={useRoll} disabled={!primary && !key}>
+              <Button size="sm" onClick={() => apply(size.id, match?.materialId ?? selected?.material ?? "white")} disabled={p.busy || (!primary && !key)}>
                 Use this roll
               </Button>
             )}
@@ -108,18 +103,22 @@ export function RollStatus({ connectionId, compact }: { connectionId?: string; c
         ) : (
           <div className="space-y-2">
             <p className="text-muted-foreground">This roll&apos;s size isn&apos;t known yet.</p>
-            {primary && (
-              <Button size="sm" variant="outline" onClick={() => remember(settings.sizeId, settings.material)} disabled={settings.printer !== printer.model}>
-                It&apos;s {sizeById(settings.sizeId)?.name ?? "the selected size"}: remember
-              </Button>
-            )}
           </div>
         )}
+        {canLearn(roll) && selected?.sizeId && selected.material && (!learned || !inUse) && (
+          <Button size="sm" variant="outline" disabled={p.busy} onClick={() => apply(selected.sizeId!, selected.material!)}>
+            Remember {sizeById(selected.sizeId)?.name} · {materialById(selected.material).name}
+          </Button>
+        )}
+        <div className="flex flex-wrap items-center gap-3 text-xs">
+          <Link className="underline" href="/settings?setup=printer">Set up roll</Link>
+          {learned && <Button size="sm" variant="ghost" disabled={p.busy} onClick={() => forgetRoll(roll)}>Forget match</Button>}
+        </div>
         <div className="flex items-center justify-between border-t pt-2 text-xs text-muted-foreground">
           <span title="Roll barcode / serial">
             {roll.barcode || "?"} · {roll.serial || "?"}
           </span>
-          <Button size="icon" variant="ghost" className="size-7" title="Read the roll again" onClick={() => void p.connection.refreshRoll()}>
+          <Button size="icon" variant="ghost" className="size-7" title="Read the roll again" disabled={p.busy} onClick={() => void p.connection.refreshRoll().catch((e) => toast.error(String(e)))}>
             <IconRefresh className="size-4" />
           </Button>
         </div>

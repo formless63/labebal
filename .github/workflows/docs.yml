@@ -21,6 +21,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter docs build
+      - run: python3 scripts/privacy-check.py --ci --pages docs/.vitepress/dist
       - uses: actions/upload-pages-artifact@v3
         with:
           path: docs/.vitepress/dist

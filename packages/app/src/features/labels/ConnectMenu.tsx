@@ -19,7 +19,7 @@ import { useLabelStore } from "./store";
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-export function ConnectMenu({ size = "sm", className }: { size?: "sm" | "lg"; className?: string }) {
+export function ConnectMenu({ size = "sm", className, guide = true }: { size?: "sm" | "lg"; className?: string; guide?: boolean }) {
   const p = usePrinter();
   const all = usePrinters();
   const { data: net } = useNetPrinters();
@@ -57,6 +57,12 @@ export function ConnectMenu({ size = "sm", className }: { size?: "sm" | "lg"; cl
         )}
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="min-w-64">
+        {guide && <>
+          <DropdownMenuItem asChild>
+            <Link href="/settings?setup=printer"><IconSettings /> Guided printer setup</Link>
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+        </>}
         <DropdownMenuLabel>Niimbot</DropdownMenuLabel>
         <DropdownMenuItem disabled={!bluetooth} onSelect={() => void niimbot("bluetooth")}>
           <IconBluetooth /> <span className="flex-1">Bluetooth</span>

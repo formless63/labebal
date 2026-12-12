@@ -13,6 +13,7 @@
  *   pack's version of each (hash + doc) so updates can tell what was
  *   changed here and "reset to pack version" can restore it.
  */
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -32,6 +33,7 @@ import {
   planPackSync,
   resolveSourceInput,
   sanitizeSvg,
+  stableJson,
   setLabelFolder,
   type Dataset,
   type ExistingItem,
@@ -51,8 +53,9 @@ import type { InstalledPackView, PackSourceView, PacksView, PackUpdatePreview, P
 import { getDataset, writeDataset } from "./datasets";
 import { SHARE_MIME, labelRow, toLabel, usedAssets } from "./library";
 import { FetchError, safeFetch } from "./safe-fetch";
-import { accountById, asAccount, ghMessage, GithubError, type AccountRow } from "./github";
+import { accountById, asAccount, ownScope, ghMessage, GithubError, type AccountRow } from "./github";
 import { snapshotOnSave } from "./versions";
+import type { Identity } from "../features/auth/identity";
 import { builtinPacksDir } from "./host";
 
 export const BUILTIN_SOURCE_ID = "builtin-examples";
@@ -61,10 +64,10 @@ export const STANDARDS_PACK_ID = "standards";
 export const WELCOME_PACK_ID = "welcome";
 
 const builtinDir = builtinPacksDir;
-/** Folders of the built-in packs: Examples, then Standard formats beside it. */
+/** Folders of the built-in packs: Only Standards and Welcome are installed automatically. */
 const builtinDirs = () => {
   const examples = path.resolve(builtinDir());
-  return [examples, ...["standards", "welcome"].map((d) => path.join(/* turbopackIgnore: true */ path.dirname(examples), d))];
+  return [examples, ...["standards", "welcome", "handling"].map((d) => path.join(/* turbopackIgnore: true */ path.dirname(examples), d))];
 };
 const builtinManifestUrl = () => pathToFileURL(path.join(builtinDir(), PACK_MANIFEST)).href;
 const builtinManifestUrls = () => builtinDirs().map((d) => pathToFileURL(path.join(d, PACK_MANIFEST)).href);
@@ -114,6 +117,7 @@ function remoteReader(token: string | null, tokenHost: string): PackReader {
     const url = new URL(u);
     if (url.protocol !== "https:" && url.protocol !== "http:") throw new PackError(`only http(s) files can be read from a source (${u})`);
     const headers: Record<string, string> = {};
+    if (token && url.host === tokenHost && url.protocol !== "https:") throw new PackError("Use HTTPS for a private source.");
     if (token && url.host === tokenHost) headers.authorization = `Bearer ${token}`;
     const res = await safeFetch(u, { headers, maxBytes: MAX_FILE, timeoutMs: 20_000 });
     if (res.status === 404) throw new PackError(`not found (404)${token ? "" : ": a private repo needs an access token"}`);
@@ -241,25 +245,42 @@ async function fetchIndex(s: Pick<SourceRow, "kind" | "input" | "token" | "token
   throw lastErr instanceof Error ? lastErr : new PackError("nothing found at this link");
 }
 
+// Hash the actual reviewed documents, stable across Postgres JSON key order.
+// The source URL and diagnostics are deliberately absent from this digest.
+const reviewId = ({ url, warnings, ...details }: PackListing) =>
+  createHash("sha256").update(stableJson(details)).digest("hex");
+
 const sourceView = (s: SourceRow, account: { id: string; login: string } | null = null): PackSourceView => ({
   id: s.id,
   kind: s.kind,
   input: s.input,
-  url: s.url,
+  url: s.kind === "builtin" ? "" : s.url,
   name: s.name || s.index?.name || (s.index?.packs.length === 1 ? s.index.packs[0].name : s.input),
   hasToken: !!s.token,
   tokenHost: s.tokenHost,
   account,
   lastFetchedAt: s.lastFetchedAt?.toISOString() ?? null,
   lastError: s.lastError,
-  index: s.index ?? null,
+  index: s.index && {
+    ...s.index,
+    packs: s.index.packs.map((p) => ({ ...p, url: s.kind === "builtin" ? "" : p.url, reviewId: reviewId(p) })),
+    errors: s.kind === "builtin" ? s.index.errors.map(() => ({ url: "built-in", error: "Could not read a built-in pack." })) : s.index.errors,
+  },
 });
 
 /** Source view with its GitHub account (login only). */
-async function sourceViewIn(db: DB, s: SourceRow): Promise<PackSourceView> {
+async function sourceViewIn(db: DB, s: SourceRow, viewer?: Identity): Promise<PackSourceView> {
+  if (viewer && viewer.role !== "admin" && s.kind === "url") {
+    // A shared library does not imply access to private repositories or their uninstalled designs.
+    return {
+      id: s.id, name: "Remote packs", kind: "url", input: "", url: "", account: null, tokenHost: "",
+      hasToken: false, lastError: null, lastFetchedAt: null, index: null,
+    };
+  }
   const l = await githubLink(db, s.id);
   const acc = l?.accountId ? await accountById(l.accountId) : null;
-  return sourceView(s, acc ? { id: acc.id, login: acc.login } : null);
+  const owner = !viewer || (acc && ownScope(viewer) === acc.scope);
+  return sourceView(s, acc ? { id: owner ? acc.id : "", login: owner ? acc.login : "Connected account" } : null);
 }
 
 const errText = (e: unknown) => (e instanceof PackError || e instanceof FetchError || e instanceof GithubError ? e.message : (e as Error)?.message ?? String(e));
@@ -270,6 +291,11 @@ const errText = (e: unknown) => (e instanceof PackError || e instanceof FetchErr
  * pasted token.
  */
 export async function addSource(input: string, token?: string | null, account?: AccountRow | null): Promise<PackSourceView> {
+  if (!/^github:/i.test(input) && URL.canParse(input)) {
+    const address = new URL(input);
+    if (!["https:", "http:"].includes(address.protocol) || address.username || address.password)
+      throw new PackError("Enter a web URL without credentials. Use the access token field for private sources.");
+  }
   const r = resolveSourceInput(input);
   const db = await getDb();
   const row = { id: `ps-${crypto.randomUUID().slice(0, 8)}`, kind: "url" as const, input: input.trim(), url: r.url, token: account ? null : token?.trim() || null, tokenHost: r.tokenHost };
@@ -321,9 +347,9 @@ export async function deleteSource(id: string) {
   await db.delete(packSources).where(and(eq(packSources.id, id), eq(packSources.kind, "url")));
 }
 
-export async function refreshSource(id: string): Promise<PackSourceView | null> {
+export async function refreshSource(id: string, viewer?: Identity): Promise<PackSourceView | null> {
   const db = await getDb();
-  return refreshSourceIn(db, id);
+  return refreshSourceIn(db, id, true, viewer);
 }
 
 /**
@@ -331,7 +357,7 @@ export async function refreshSource(id: string): Promise<PackSourceView | null> 
  * the commit SHA (304 when unchanged) and skip the re-read when the commit
  * is the one already listed (unless `force`).
  */
-async function refreshSourceIn(db: DB, id: string, force = true): Promise<PackSourceView | null> {
+async function refreshSourceIn(db: DB, id: string, force = true, viewer?: Identity): Promise<PackSourceView | null> {
   const [s] = await db.select().from(packSources).where(eq(packSources.id, id));
   if (!s) return null;
   try {
@@ -344,16 +370,16 @@ async function refreshSourceIn(db: DB, id: string, force = true): Promise<PackSo
       await db.update(packSourceGithub).set({ sha: head.sha, etag: head.etag, checkedAt: new Date() }).where(eq(packSourceGithub.sourceId, id));
       if (!head.changed && !force && s.index && !s.lastError) {
         const [row] = await db.update(packSources).set({ lastFetchedAt: new Date() }).where(eq(packSources.id, id)).returning();
-        return sourceViewIn(db, row);
+        return sourceViewIn(db, row, viewer);
       }
       reader = githubReader(acc, l, head.sha);
     }
     const { url, index } = await fetchIndex(s, reader);
     const [row] = await db.update(packSources).set({ url, index, lastFetchedAt: new Date(), lastError: null }).where(eq(packSources.id, id)).returning();
-    return sourceViewIn(db, row);
+    return sourceViewIn(db, row, viewer);
   } catch (e) {
     const [row] = await db.update(packSources).set({ lastError: errText(e), lastFetchedAt: new Date() }).where(eq(packSources.id, id)).returning();
-    return sourceViewIn(db, row);
+    return sourceViewIn(db, row, viewer);
   }
 }
 
@@ -383,7 +409,7 @@ async function currentItems(db: DB, keys: { kind: PackItemKind; id: string }[]) 
 
 /* ------------------------------------------------------------------ views */
 
-export async function packsView(): Promise<PacksView> {
+export async function packsView(viewer?: Identity): Promise<PacksView> {
   const db = await getDb();
   const [sources, installed, links, skips] = await Promise.all([db.select().from(packSources), db.select().from(packs), db.select().from(packItems), db.select().from(packUpdateSkips)]);
   const current = await currentItems(db, links.map((l) => ({ kind: l.kind, id: l.itemId })));
@@ -407,7 +433,7 @@ export async function packsView(): Promise<PacksView> {
       homepage: p.homepage,
       enabled: p.enabled,
       sourceId: p.sourceId,
-      url: p.url,
+      url: p.url.startsWith("file:") || (viewer && viewer.role !== "admin") ? "" : p.url,
       selection: p.selection,
       installedAt: p.installedAt.toISOString(),
       updatedAt: p.updatedAt.toISOString(),
@@ -420,7 +446,7 @@ export async function packsView(): Promise<PacksView> {
     });
   }
   const sorted = sources.sort((a, b) => (a.kind === b.kind ? a.createdAt.getTime() - b.createdAt.getTime() : a.kind === "builtin" ? -1 : 1));
-  return { sources: await Promise.all(sorted.map((s) => sourceViewIn(db, s))), installed: view };
+  return { sources: await Promise.all(sorted.map((s) => sourceViewIn(db, s, viewer))), installed: view };
 }
 
 /* ---------------------------------------------------------------- install */
@@ -588,10 +614,13 @@ async function deleteItem(tx: DB, kind: PackItemKind, id: string) {
   else await tx.delete(assets).where(eq(assets.id, id));
 }
 
-export async function installPack(sourceId: string, packId: string, labelIds?: string[] | null): Promise<SyncResult> {
+export async function installPack(sourceId: string, packId: string, labelIds?: string[] | null, reviewed?: string): Promise<SyncResult> {
   const db = await getDb();
   const { pack, url } = await readPack(db, sourceId, packId);
+  if (reviewed && reviewId(listing(pack, url)) !== reviewed)
+    throw new PackError("This pack changed after preview. Refresh the source and review it again.");
   const [prev] = await db.select({ enabled: packs.enabled }).from(packs).where(eq(packs.id, packId));
+  if (reviewed && prev) throw new PackError("This pack is already installed. Reload to see its current settings.");
   const r = await syncPack(db, pack, { sourceId, url, labelIds: labelIds === undefined ? null : labelIds });
   // Installing (again) shows it, e.g. the Examples pack adopted as disabled.
   if (prev && !prev.enabled) await db.update(packs).set({ enabled: true }).where(eq(packs.id, packId));

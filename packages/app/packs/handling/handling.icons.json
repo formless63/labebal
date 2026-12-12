@@ -1,0 +1,18 @@
+{
+  "format": "labebal-icons/1",
+  "name": "Handling marks",
+  "icons": [
+    {
+      "title": "Handle with care",
+      "svg": "<svg viewBox=\"0 0 32 32\"><path d=\"M5 2h22v7c0 6-4 10-9 11v7h6v3H8v-3h6v-7C9 19 5 15 5 9Z\"/><path fill=\"white\" d=\"M15 2h5l-5 6h5l-8 9 3-7h-5Z\"/></svg>"
+    },
+    {
+      "title": "Both arrows up",
+      "svg": "<svg viewBox=\"0 0 32 32\"><path d=\"M1 12 8 2l7 10h-5v12H6V12Zm16 0 7-10 7 10h-5v12h-4V12ZM2 27h28v3H2Z\"/></svg>"
+    },
+    {
+      "title": "Shelter from rain",
+      "svg": "<svg viewBox=\"0 0 32 32\"><path d=\"M1 19a15 11 0 0 1 30 0H18v6a5 5 0 0 1-10 0v-2h3v2a2 2 0 0 0 4 0v-6Z\"/><path d=\"M4 2h3L5 8H2Zm9 0h3l-2 5h-3Zm10 0h3l-2 5h-3Z\"/></svg>"
+    }
+  ]
+}

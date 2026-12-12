@@ -13,6 +13,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - run: python3 scripts/privacy-test.py
+      - run: python3 scripts/privacy-check.py --ci
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
@@ -41,4 +43,6 @@ jobs:
       - run: pnpm exec playwright install --with-deps --only-shell chromium
       - run: env -u DATABASE_URL LABEBAL_DATA_DIR="$RUNNER_TEMP/build-db" pnpm build
       - run: node scripts/browser.mjs
+        timeout-minutes: 3
+      - run: node scripts/station-browser.mjs
         timeout-minutes: 3

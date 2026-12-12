@@ -103,6 +103,10 @@ in [templates](TEMPLATES.md) and core `schema.ts`.
 
 ## Adding sources (Settings > Packs)
 
+An administrator adds and refreshes remote sources. Use an HTTPS source
+for tokens and keep credentials out of links. For a portable collection
+of SVG drawings alone, see [Community packs](guide/community.md).
+
 - GitHub shorthand: `owner/repo`, `owner/repo/path/in/repo`, `owner/repo@v1.2` (tag / branch / commit), also
   `github.com/owner/repo/tree/<ref>/<path>` links. Read from `raw.githubusercontent.com`; a folder tries
   `labebal-packs.json`, then `labebal-pack.json`.
@@ -181,9 +185,10 @@ until the next one) or **Later**. The counts are a dry run of the same rules as 
 
 ## Installing, updating, removing
 
-- **Install** copies the pack's items into the library and records the pack's version of each
-  (`label_pack_items`: hash + document). **Choose labels…** installs only some labels (all templates come
-  along); updates then bring only those.
+- **Review and install** opens the template preview and label selection.
+  **Install and enable** adds the chosen labels and all templates, datasets and
+  files to the shared library. Selecting a subset limits future label updates
+  to that selection. Refresh and review again if the listing changes.
 - **Badges**: pack items show a small pack marker in the template list and the label list; an amber dot means
   "changed here". Their menu has **Reset to pack version**.
 - **Disable** hides the pack's templates, labels and datasets (and labels on its templates) from the library and
@@ -201,12 +206,12 @@ until the next one) or **Later**. The counts are a dry run of the same rules as 
 
 ## Built-in packs
 
-`packages/app/packs/examples`, `standards` and `welcome` ship with the module (Docker copies `packages/app/packs`;
-`LABEBAL_BUILTIN_PACKS` points to the Examples folder elsewhere, the others are read from its siblings `standards` and `welcome`).
+`packages/app/packs/examples`, `standards`, `welcome` and `handling` ship with the module (Docker copies `packages/app/packs`;
+`LABEBAL_BUILTIN_PACKS` points to the Examples folder elsewhere, the others are read from its sibling folders).
 All are listed under "Built-in packs" and read from disk only.
 
 - **Label Muncher** (`welcome`): installed on a new, empty library, so there is something to print.
-- **Examples**: listed, not installed by default.
+- **Examples** and **Handling labels** are available to install on request.
 - **Standard formats**: installed (enabled) the first time the built-in source offers it; turn it off or remove it
   in Settings > Packs and it stays that way. Templates after common label standards: GS1 logistic label (SSCC) and
   UDI, ANSI Z535.4 safety label, NFPA 70E arc flash, GHS / OSHA HazCom container, NFPA 704 diamond, TIA-606 cable

@@ -1,8 +1,8 @@
 /** Pack data shared by server and browser (no server-only imports). */
 import type { Label, Library, Template } from "@labebal/core";
-import type { PackListing } from "../../db/schema";
+import type { PackListing as Listing } from "../../db/schema";
 
-export type { PackListing };
+export type PackListing = Listing & { reviewId?: string };
 
 /** Which library items belong to which pack (sent with GET /api/library). */
 export interface PackOverlay {

@@ -7,21 +7,10 @@
  *
  * The server side (`@labebal/app/server`) must answer `${basePath}/api/*`.
  */
-import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { lazy, Suspense, useEffect, useState } from "react";
+import { QueryClient } from "@tanstack/react-query";
 import { setAssetBase, setFontBase, setLabelUrlBase } from "@labebal/core";
-import { SessionGate } from "./features/pwa/PwaSetup";
-import { AppShell } from "./components/app-shell";
-import { DialogHost } from "./components/dialogs";
-import { Toaster } from "./components/ui/sonner";
-import { TooltipProvider } from "./components/ui/tooltip";
-import { FontsProvider } from "./features/fonts/FontsProvider";
 import { registerIconSource } from "./features/labels/icons-client";
-import { LabelUrlSync } from "./features/label-page/LabelUrlSync";
-import { NetPrintersSync } from "./features/netprinters/api";
-import { PrintFormHost } from "./features/print-form/PrintFormHost";
-import { CalibrationSync } from "./features/printers/calibrations";
-import { SettingsSync } from "./features/settings/sync";
 import { apiRoot, appBase, setBasePath } from "./lib/base";
 import { matchScreen, ParamsProvider, RouterProvider, usePathname, type RouterAdapter, type ScreenRoute } from "./lib/router";
 import { PortalContainerProvider } from "./lib/portal";
@@ -32,6 +21,10 @@ registerIconSource();
 export type { RouterAdapter };
 
 /* Each screen is its own chunk, like the pages of the standalone app. */
+const WorkspaceFrame = lazy(() => import("./features/pwa/WorkspaceFrame"));
+const StationPage = lazy(() => import("./features/kiosk/StationPage"));
+const StationsPage = lazy(() => import("./features/kiosk/StationsPage"));
+const AutomationPage = lazy(() => import("./features/automation/AutomationPage"));
 const Workspace = lazy(() => import("./features/labels/Workspace").then((m) => ({ default: m.Workspace })));
 const QuickPrint = lazy(() => import("./features/quick/QuickPrint").then((m) => ({ default: m.QuickPrint })));
 const TemplatesPage = lazy(() => import("./features/templates/TemplatesPage").then((m) => ({ default: m.TemplatesPage })));
@@ -54,6 +47,8 @@ const SCREENS: ScreenRoute[] = [
   { pattern: "/data", render: () => <DataPage /> },
   { pattern: "/boards", render: () => <BoardsPage /> },
   { pattern: "/boards/[id]", render: () => <BoardsPage /> },
+  { pattern: "/stations", render: () => <StationsPage /> },
+  { pattern: "/automation", render: () => <AutomationPage /> },
   { pattern: "/runs", render: () => <RunsPage /> },
   { pattern: "/history", render: () => <HistoryPage /> },
   { pattern: "/inbox", render: () => <InboxPage /> },
@@ -134,15 +129,11 @@ export function LabebalApp({ basePath, router, chrome = "full", className, servi
     // Sizing default is an inline style: the prebuilt stylesheet only styles what is inside .labebal.
     <div className={cn("labebal bg-background text-foreground", dark && "dark", className)} style={className ? undefined : { height: chrome === "full" ? "100dvh" : "100%" }}>
       <PortalContainerProvider value={portal}>
-        <SessionGate serviceWorker={serviceWorker}>
-          <LabebalProviders queryClient={queryClient ?? own}>
-            <RouterProvider adapter={router} initialPath={initialPath}>
-              <AppShell chrome={chrome} serviceWorker={serviceWorker}>
-                <Screen />
-              </AppShell>
-            </RouterProvider>
-          </LabebalProviders>
-        </SessionGate>
+        <RouterProvider adapter={router} initialPath={initialPath}>
+          <Suspense fallback={<p role="status" className="m-auto">Loading…</p>}>
+            <AppRoute queryClient={queryClient ?? own} chrome={chrome} serviceWorker={serviceWorker} />
+          </Suspense>
+        </RouterProvider>
       </PortalContainerProvider>
       {/* Dialogs, menus and tooltips render here (see lib/portal.tsx). */}
       <div ref={setPortal} data-labebal-portals="" />
@@ -150,19 +141,19 @@ export function LabebalApp({ basePath, router, chrome = "full", className, servi
   );
 }
 
-function LabebalProviders({ queryClient, children }: { queryClient: QueryClient; children: ReactNode }) {
+function AppRoute({ queryClient, chrome, serviceWorker }: {
+  queryClient: QueryClient;
+  chrome: "full" | "embedded";
+  serviceWorker?: string;
+}) {
+  // Wait for the real browser path before importing anything with a persistent store.
+  const path = usePathname();
+  if (!path) return <p role="status" className="m-auto">Loading…</p>;
+  const kiosk = /^\/station\/([^/]+)\/?$/.exec(path);
+  if (kiosk) return <StationPage key={path} id={kiosk[1]} />;
   return (
-    <QueryClientProvider client={queryClient}>
-      <TooltipProvider>
-        <FontsProvider>{children}</FontsProvider>
-      </TooltipProvider>
-      <Toaster />
-      <DialogHost />
-      <PrintFormHost />
-      <CalibrationSync />
-      <LabelUrlSync />
-      <SettingsSync />
-      <NetPrintersSync />
-    </QueryClientProvider>
+    <WorkspaceFrame queryClient={queryClient} chrome={chrome} serviceWorker={serviceWorker}>
+      <Screen />
+    </WorkspaceFrame>
   );
 }

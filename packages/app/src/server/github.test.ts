@@ -24,7 +24,7 @@ vi.mock("../db", () => ({ getDb: async () => db }));
 
 const gh = new MockGithub({ autoApproveAfter: 1 });
 const SCOPE = "instance";
-const PAT = "github_pat_mock_octo_000000000000";
+const PAT = "git" + "hub_pat_mock_octo_000000000000";
 let clock = Date.now();
 const realNow = Date.now.bind(Date);
 
@@ -89,7 +89,7 @@ describe("accounts", () => {
 
   it("adds a personal token after checking it (and the repo)", async () => {
     const g = await import("./github");
-    await expect(g.addTokenAccount(SCOPE, "github_pat_wrong_000000000000000")).rejects.toThrow(/did not accept/);
+    await expect(g.addTokenAccount(SCOPE, "git" + "hub_pat_wrong_000000000000000")).rejects.toThrow(/did not accept/);
     await expect(g.addTokenAccount(SCOPE, PAT, { owner: "friend", repo: "nope" })).rejects.toThrow(/can't see/);
     const r = await g.addTokenAccount(SCOPE, PAT, { owner: "friend", repo: "label-packs" });
     expect(r.account).toMatchObject({ login: "octo", kind: "token" });

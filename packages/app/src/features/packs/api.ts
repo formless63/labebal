@@ -2,6 +2,7 @@
 /** Packs: TanStack Query hooks over /api/packs (see server/packs.ts). */
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { LIBRARY_KEY } from "../labels/api";
+import { invalidateIcons } from "../icons/custom-icons";
 import { FONTS_KEY } from "../fonts/fonts-client";
 import { json, send } from "../data/api";
 import type { LibraryWithPacks, PackSourceView, PacksView, RemovePlanView, SyncResult } from "./types";
@@ -29,6 +30,7 @@ export function usePackActions() {
     if (libraryToo) {
       await qc.invalidateQueries({ queryKey: LIBRARY_KEY });
       void qc.invalidateQueries({ queryKey: FONTS_KEY });
+      void invalidateIcons(qc);
       void qc.invalidateQueries({ queryKey: ["datasets"] });
       void qc.invalidateQueries({ queryKey: ["assets"] });
     }
@@ -52,8 +54,8 @@ export function usePackActions() {
       await after(false);
       return r;
     },
-    install: async (sourceId: string, packId: string, labelIds?: string[] | null) => {
-      const r = await send(`${apiRoot()}/packs/install`, "POST", { sourceId, packId, labelIds: labelIds ?? null }).then((x) => json<SyncResult>(x));
+    install: async (sourceId: string, packId: string, labelIds: string[] | null, reviewId?: string) => {
+      const r = await send(`${apiRoot()}/packs/install`, "POST", { sourceId, packId, labelIds, reviewId }).then((x) => json<SyncResult>(x));
       await after();
       return r;
     },

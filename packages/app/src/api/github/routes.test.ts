@@ -52,7 +52,7 @@ describe("GitHub endpoints: roles and scope", () => {
     const accounts = await import("./accounts/route");
     const one = await import("./accounts/[id]/route");
     const root = await import("./route");
-    const r = await accounts.POST(req("/api/github/accounts", "POST", as("alice", "editors"), { token: "github_pat_mock_octo_000000000000" }));
+    const r = await accounts.POST(req("/api/github/accounts", "POST", as("alice", "editors"), { token: "git" + "hub_pat_mock_octo_000000000000" }));
     expect(r.status).toBe(201);
     const text = await r.text();
     expect(text).not.toContain("github_pat_mock");

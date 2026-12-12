@@ -9,5 +9,5 @@ export async function POST(req: Request) {
   if (denied) return denied;
   const body = await parseBody(req, installSchema);
   if (!body.ok) return body.res;
-  return packErrors(async () => Response.json(await installPack(body.data.sourceId, body.data.packId, body.data.labelIds)));
+  return packErrors(async () => Response.json(await installPack(body.data.sourceId, body.data.packId, body.data.labelIds, body.data.reviewId)));
 }

@@ -8,12 +8,10 @@
  */
 import { useMemo } from "react";
 import {
-  findPrinter,
   labelPixels,
   matchRoll,
   mediaKindById,
   printerFor,
-  resolveMediaKind,
   sizesFor,
   usableSizes,
   type MediaKind,
@@ -27,18 +25,8 @@ import { printers, usePrinters } from "../labels/printer";
 import { useLabelStore, type PrintSettings } from "../labels/store";
 import { usePrinterStore, type SavedPrinter } from "./store";
 
-/** Short printer name: "N1", "M2", or the name given to a network / other printer. */
-export const shortModel = (model: string | null | undefined) =>
-  model === "M2_H" ? "M2" : model === "N1" ? "N1" : (findPrinter(model)?.name ?? model ?? "Printer");
-
-/** Stable key of a physical printer: serial, else Bluetooth name, else null (not identified yet). */
-export function printerKey(s: Pick<PrinterSnapshot, "device" | "model">): string | null {
-  const serial = s.device?.serial?.trim();
-  if (serial) return `sn:${serial}`;
-  const name = s.device?.name?.trim();
-  if (name) return `name:${name}`;
-  return null;
-}
+import { configuredPrinter, printerKey, shortModel, type PrinterState } from "./setup";
+export { printerKey, shortModel };
 
 export interface PrinterTarget {
   /** Connection id. */
@@ -58,8 +46,6 @@ export interface PrinterTarget {
   area: { w: number; h: number };
 }
 
-type PrinterState = Pick<ReturnType<typeof usePrinterStore.getState>, "models" | "profiles"> & Partial<Pick<ReturnType<typeof usePrinterStore.getState>, "shared">>;
-
 export function resolveTarget(snapshot: PrinterSnapshot, connection: LabelPrinter, primary: boolean, settings: PrintSettings, ps: PrinterState): PrinterTarget | null {
   if (!snapshot.connected) return null;
   const key = printerKey(snapshot);
@@ -71,8 +57,8 @@ export function resolveTarget(snapshot: PrinterSnapshot, connection: LabelPrinte
     const model = snapshot.model;
     const sizes = usableSizes(model);
     const match = snapshot.roll ? matchRoll(snapshot.roll, printerFor(model), settings.learnedRolls) : null;
-    const sizeId = [profile?.sizeId, match?.sizeId].find((id) => id && sizes.some((z) => z.id === id)) ?? (model === settings.printer ? settings.sizeId : sizes[0]?.id ?? "");
-    const material = profile?.material ?? match?.materialId ?? (model === settings.printer ? settings.material : "white");
+    const sizeId = [match?.sure ? match.sizeId : undefined, profile?.sizeId, match?.sizeId].find((id) => id && sizes.some((z) => z.id === id)) ?? (model === settings.printer ? settings.sizeId : sizes[0]?.id ?? "");
+    const material = (match?.sure ? match.materialId : undefined) ?? profile?.material ?? match?.materialId ?? (model === settings.printer ? settings.material : "white");
     s = { ...settings, printer: model, sizeId, material, density: model === settings.printer && material === settings.material ? settings.density : presetDensity(settings, model, material) };
   }
   const printer = printerFor(s.printer);
@@ -91,29 +77,8 @@ export function resolveTarget(snapshot: PrinterSnapshot, connection: LabelPrinte
   };
 }
 
-/**
- * What a print on this printer needs beyond the label settings: its own offset
- * (shared calibration by serial, else this browser's profile; replaces the model
- * offset), label type and print task.
- */
 export function printerSetup(snapshot: PrinterSnapshot, ctx: PrintContext, ps: PrinterState = usePrinterStore.getState()) {
-  const key = printerKey(snapshot);
-  const profile = key ? ps.profiles[key] : undefined;
-  const model = ctx.printer.model;
-  // The shared calibration saved against this printer's serial wins, then this browser's own.
-  const own = (key ? ps.shared?.[key]?.offset : undefined) ?? profile?.offset;
-  const settings = own ? { ...ctx.settings, offsets: { ...(ctx.settings.offsets ?? {}), [model]: own } } : ctx.settings;
-  const modelDefaults = ps.models[model];
-  // Only trust the roll tag when the printer is the model we print for.
-  const rollType = snapshot.model === model ? snapshot.roll?.type : undefined;
-  const mediaKind = resolveMediaKind({ override: profile?.mediaKind ?? modelDefaults?.mediaKind, rollType, sizeId: ctx.size.id, materialId: settings.material });
-  return {
-    ctx: { ...ctx, settings },
-    mediaKind,
-    mediaSource: (profile?.mediaKind ? "printer" : modelDefaults?.mediaKind ? "model" : "auto") as PrinterTarget["mediaSource"],
-    printTask: profile?.printTask ?? modelDefaults?.printTask,
-    profile,
-  };
+  return configuredPrinter(snapshot, ctx, ps);
 }
 
 /** Targets for all connected printers (first printer first). */

@@ -68,6 +68,7 @@ lines start unticked. Check them against History before selecting any.
 | Printer | Connection |
 | --- | --- |
 | Niimbot N1 / B18, M2 | Bluetooth or USB, depending on browser support |
+| Niimbot B1, D110 | Bluetooth or USB through the browser driver. Hardware unverified. |
 | Brother PT-D610BT | Pair first, then select the Bluetooth serial port |
 | Zebra and other ZPL printers | Network through the labebal server |
 
@@ -75,6 +76,28 @@ With several printers, check the suggested target on each queue line or
 choose a specific printer. Use **Settings > Printers** to print a test
 pattern and adjust position. This browser remembers your printer selection,
 size, stock, ribbon and darkness. Local devices may still need pairing.
+
+## Remember a roll
+
+Use [guided setup](./start) to confirm the size and stock for an unknown
+tag. N1 rolls may report a width without the label length. Read both
+dimensions from the roll. Choose **Remember roll and continue** when
+available. A compatible, recognized tag can apply the selection the next
+time it is loaded. A suggested match still needs confirmation. Use the
+roll control in Print to forget a mistaken match.
+
+## Move a printer profile
+
+In **Settings → Portable printer profile**, check the active printer and
+choose **Export profile**. The JSON carries physical parameters such as
+size, stock, ribbon, darkness, margin, offsets and supported media settings.
+It excludes network addresses, device IDs, RFID tags and operator details.
+
+On the receiving system, select a matching printer. An editor can choose
+**Import profile**, check the proposed changes and choose **Apply profile**.
+Model, resolution and head width must match. Network printers use the
+generic ZPL model. The import can update shared stock, darkness presets and
+printer calibration. It sends no print job. Verify with a fresh pattern.
 
 ## On a phone or packing station
 
@@ -87,6 +110,10 @@ workspace. Check the box again in Quick print to switch back.
 **Boards** reopens your last board on this browser. Use the back arrow to
 choose a different one. Load and select the size on a tile before tapping
 it. A ready printer can still need answers or a proof for a particular job.
+
+For a dedicated screen, [set up a station](./stations) with the saved
+board. A station requires an active server connection and never queues
+offline taps.
 
 ## Work offline
 

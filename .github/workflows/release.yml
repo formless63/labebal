@@ -1,5 +1,5 @@
 name: Release
-# Push a tag such as v0.2.0 (after setting the same version in both packages).
+# Push a tag such as v0.3.0 (after setting the same version in both packages).
 on:
   push:
     tags: ["v*"]
@@ -11,6 +11,7 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
+      - run: python3 scripts/privacy-check.py --ci
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
@@ -24,6 +25,10 @@ jobs:
           done
       - run: pnpm test
       - run: mkdir out && for p in core app; do (cd packages/$p && pnpm pack --pack-destination ../../out); done
+      - name: Check the exact package archives before releasing
+        run: |
+          python3 scripts/privacy-check.py --ci --npm out/*.tgz
+          (cd out && sha256sum *.tgz > SHA256SUMS)
       - name: GitHub release
         run: gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 && gh release upload "$GITHUB_REF_NAME" out/*.tgz --clobber || gh release create "$GITHUB_REF_NAME" out/*.tgz --generate-notes
         env:
@@ -31,7 +36,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: packages
-          path: out/*.tgz
+          path: |
+            out/*.tgz
+            out/SHA256SUMS
           if-no-files-found: error
           retention-days: 7
 
@@ -52,6 +59,9 @@ jobs:
         with:
           name: packages
           path: out
+      - name: Verify the inspected tarballs
+        working-directory: out
+        run: sha256sum --strict --check SHA256SUMS
       - name: Publish to npm
         run: |
           unset NODE_AUTH_TOKEN # setup-node's placeholder, so npm uses the workflow identity

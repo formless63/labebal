@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# Run from the desktop session. Only a credential-free station link is persistent.
+set -euo pipefail
+umask 077
+
+fail() { printf '%s\n' "$1" >&2; exit 1; }
+[[ $# == 1 && -f $1 && -r $1 ]] || fail "Pass a readable file containing the station link."
+url=$(<"$1")
+pattern='^https://[[:alnum:]][[:alnum:].-]*(:[0-9]+)?(/[[:alnum:]_-]+)*/station/[[:xdigit:]]{8}(-[[:xdigit:]]{4}){3}-[[:xdigit:]]{12}/?$'
+[[ $url =~ $pattern ]] || fail "Use Copy link in Stations. Supply one HTTPS URL without credentials or query parameters."
+[[ $EUID != 0 ]] || fail "Run from the desktop account."
+runtime=${XDG_RUNTIME_DIR:-}
+[[ $runtime == /* && -d $runtime && -O $runtime && $(stat -c %a -- "$runtime") == 700 && $(stat -f -c %T -- "$runtime") == tmpfs ]] ||
+  fail "A private, memory-backed desktop runtime directory is required."
+for tool in chromium curl flock; do
+  command -v "$tool" >/dev/null || fail "Missing $tool."
+done
+exec 9>"$runtime/labebal-kiosk.lock"
+flock -n 9 || fail "A station is already running."
+
+profile=
+child=
+cleanup() {
+  if [[ -n $child ]]; then
+    kill "$child" 2>/dev/null || true
+    wait "$child" 2>/dev/null || true
+    child=
+  fi
+  if [[ -n $profile ]]; then
+    rm -rf -- "$profile"
+    profile=
+  fi
+}
+trap cleanup EXIT
+trap 'exit 0' INT TERM HUP
+ulimit -c 0
+
+while true; do
+  # A browser launched before Wi-Fi is up could be stranded on a network error page.
+  # A redirect or authentication challenge needs a browser to proceed.
+  code=$(curl --disable --silent --max-time 10 --output /dev/null --write-out '%{http_code}' "$url") || code=000
+  case $code in
+    2??|3??|401|403) ;;
+    *) sleep 5; continue ;;
+  esac
+  profile=$(mktemp -d "$runtime/labebal.XXXXXXXX")
+  mkdir "$profile/tmp"
+  HOME="$profile" TMPDIR="$profile/tmp" XDG_CONFIG_HOME="$profile/config" \
+    XDG_CACHE_HOME="$profile/cache" XDG_DATA_HOME="$profile/data" XDG_STATE_HOME="$profile/state" \
+    chromium --user-data-dir="$profile/browser" --disk-cache-dir="$profile/cache" \
+    --kiosk --incognito --no-first-run --no-default-browser-check --disable-background-networking \
+    --disable-sync --disable-breakpad --disable-crash-reporter "$url" &
+  child=$!
+  wait "$child" || true
+  child=
+  cleanup
+  sleep 5
+done

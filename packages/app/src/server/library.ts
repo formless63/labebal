@@ -2,7 +2,7 @@
  * Library repository: the only place that touches the label tables.
  * API routes are thin wrappers around these functions (easy to re-wrap in another host).
  */
-import { asc, eq, inArray } from "drizzle-orm";
+import { asc, eq, inArray, sql } from "drizzle-orm";
 import {
   UPLOADED_SUFFIX,
   makeBundle,
@@ -19,10 +19,12 @@ import {
 } from "@labebal/core";
 import { getDb } from "../db";
 import { assets, labels, templates } from "../db/schema";
-import { withPackOverlay } from "./pack-overlay";
+import { hiddenIds, packMembership, withPackOverlay } from "./pack-overlay";
 import { snapshotOnSave } from "./versions";
 import { getParts, importParts } from "./parts";
 import type { LibraryWithPacks } from "../features/packs/types";
+import { digest, labelCandidates } from "./label-origin";
+import { applyEdits, type LabelChange } from "../features/library/batch";
 
 export const toLabel = (r: Pick<typeof labels.$inferSelect, "id" | "name" | "templateId" | "values" | "overrides" | "tags" | "invert">): Label => ({
   id: r.id,
@@ -193,4 +195,52 @@ export async function importLibrary(lib: Pick<Library, "templates" | "labels"> &
     }
   });
   return { templates: lib.templates.length, labels: lib.labels.length, ...parts };
+}
+
+class LabelBatchConflict extends Error {}
+
+/** Hold templates before their labels in a stable order. Validate the entire
+ * selection before writing. A late copy-ID collision rolls back every edit. */
+export async function saveLabelBatch(changes: LabelChange[]) {
+  const ids = new Set(changes.map((r) => r.copyId ?? r.source));
+  if (ids.size !== changes.length) return Response.json({ error: "Duplicate destination ID." }, { status: 400 });
+  const db = await getDb();
+  try {
+    const saved = await db.transaction(async (tx) => {
+      const templateIds = [...new Set(changes.map((r) => r.templateId))];
+      const docs = await tx.select().from(templates).where(inArray(templates.id, templateIds)).orderBy(asc(templates.id)).for("share");
+      const byId = new Map(docs.map((r) => [r.id, {
+        revision: digest(r.doc), keys: new Set(r.doc.fields.filter((f) => !f.askAtPrint).map((f) => f.key)),
+      }]));
+      const originals = await labelCandidates(tx, changes.map((r) => r.source), true);
+      const hidden = hiddenIds(await packMembership(tx));
+      const updates: Label[] = [], copies: Label[] = [];
+      for (const change of changes) {
+        const row = originals.get(change.source);
+        const template = byId.get(change.templateId);
+        if (!row || !template || row.templateId !== change.templateId || hidden.label.has(row.id) || hidden.template.has(row.templateId)
+          || digest(toLabel(row)) !== change.labelRevision || template.revision !== change.templateRevision)
+          throw new LabelBatchConflict(`Label or template changed (${change.source}). Review your edits and reopen the grid.`);
+        if (Object.keys(change.values ?? {}).some((key) => !template.keys.has(key)))
+          throw new LabelBatchConflict("A field is missing or reserved for print time.");
+        (change.copyId ? copies : updates).push(applyEdits(toLabel(row), change));
+      }
+      if (copies.length) {
+        const added = await tx.insert(labels).values(copies.map(labelRow)).onConflictDoNothing().returning({ id: labels.id });
+        if (added.length !== copies.length) throw new LabelBatchConflict("A copy already exists. Check the library before duplicating again.");
+      }
+      if (updates.length) {
+        // Preserve origin and its digest. Future syncs detect manual changes to linked rows.
+        await tx.insert(labels).values(updates.map(labelRow)).onConflictDoUpdate({
+          target: labels.id,
+          set: { name: sql`excluded.name`, values: sql`excluded.values`, tags: sql`excluded.tags`, updatedAt: new Date() },
+        });
+      }
+      return [...updates, ...copies];
+    });
+    return Response.json({ saved });
+  } catch (e) {
+    if (e instanceof LabelBatchConflict) return Response.json({ error: e.message }, { status: 409 });
+    throw e;
+  }
 }

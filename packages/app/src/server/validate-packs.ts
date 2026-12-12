@@ -16,6 +16,7 @@ export const patchSourceSchema = z.object({
 });
 
 export const installSchema = z.object({
+  reviewId: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   sourceId: z.string().min(1).max(200),
   packId: z.string().min(1).max(64),
   /** Only these labels (all templates); omitted / null = everything. */

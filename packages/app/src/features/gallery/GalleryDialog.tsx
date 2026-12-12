@@ -2,36 +2,26 @@
 /** Templates > New from gallery: curated starters by use case, previewed at several label sizes. */
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
-import { SIZES } from "@labebal/core";
+import { sizeById, sizePrinterName } from "@labebal/core";
 import { cn } from "../../lib/utils";
 import { Button } from "../../components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../../components/ui/dialog";
 import { Input } from "../../components/ui/input";
 import { Label as UiLabel } from "../../components/ui/label";
-import { ToggleGroup, ToggleGroupItem } from "../../components/ui/toggle-group";
+import { matchesSearch, useMediaDiscovery } from "./MediaDiscovery";
 import { stockAreas } from "../editor/controls";
 import { useLibraryActions } from "../labels/api";
-import { useLabelStore } from "../labels/store";
 import { TemplateThumb } from "../templates/TemplateThumb";
 import { CATEGORIES, GALLERY, makeFromGallery, type GalleryCategory, type GalleryItem } from "./gallery";
-
-/** Sizes the cards can be previewed at, to show the reflow. "own" = each starter's suggested size. */
-const PREVIEW_SIZES = [
-  { id: "own", label: "Suggested" },
-  { id: "n1-14x30", label: "N1 14×30" },
-  { id: "n1-14x50", label: "N1 14×50" },
-  { id: "m2-30x15", label: "M2 30×15" },
-  { id: "m2-50x30", label: "M2 50×30" },
-];
 
 const newTemplateId = () => `t-${crypto.randomUUID().slice(0, 8)}`;
 
 export function GalleryDialog({ open, onOpenChange, onCreated }: { open: boolean; onOpenChange: (v: boolean) => void; onCreated: (id: string) => void }) {
   const actions = useLibraryActions();
-  const marginMm = useLabelStore((s) => s.settings.marginMm);
+  const { marginMm, match, controls, active } = useMediaDiscovery();
   const areas = useMemo(() => stockAreas(marginMm), [marginMm]);
   const [cat, setCat] = useState<GalleryCategory | "all">("all");
-  const [preview, setPreview] = useState("own");
+  const [query, setQuery] = useState("");
   const [picked, setPicked] = useState<GalleryItem | null>(null);
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
@@ -46,13 +36,22 @@ export function GalleryDialog({ open, onOpenChange, onCreated }: { open: boolean
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [areas],
   );
-  const shown = GALLERY.filter((g) => cat === "all" || g.category === cat);
+  const cards = useMemo(() => GALLERY.map((item) => {
+    const original = previews.get(item.id)!;
+    const fit = match(original);
+    const t = fit ? makeFromGallery(item, { id: item.id, name: item.name, design: fit.design }) : original;
+    return { item, fit, t };
+  }), [match, previews]);
+  const shown = cards.filter(({ item, fit, t }) => (!active || fit) && (cat === "all" || item.category === cat)
+    && matchesSearch(t, query, CATEGORIES.find((c) => c.id === item.category)?.name));
+  const selected = shown.find((s) => s.item === picked);
 
   const create = async (item: GalleryItem | null = picked) => {
-    if (!item) return;
+    const choice = shown.find((s) => s.item === item);
+    if (!item || !choice || busy) return;
     setBusy(true);
     const id = newTemplateId();
-    const t = makeFromGallery(item, { id, name: name.trim() || item.name, design: designFor(item.sizeId) });
+    const t = makeFromGallery(item, { id, name: name.trim() || item.name, design: choice.fit?.design ?? designFor(item.sizeId) });
     const ok = await actions.saveTemplate(t, { immediate: true });
     setBusy(false);
     if (!ok) return toast.error("Couldn't create the template.");
@@ -64,11 +63,12 @@ export function GalleryDialog({ open, onOpenChange, onCreated }: { open: boolean
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-4xl">
+      <DialogContent className="max-h-[92dvh] grid-cols-[minmax(0,1fr)] overflow-y-auto sm:max-w-4xl">
         <DialogHeader>
           <DialogTitle>New from gallery</DialogTitle>
-          <DialogDescription>Ready-made designs by use case. They all reflow to any N1 or M2 label size; change anything in the editor.</DialogDescription>
+          <DialogDescription>Choose a purpose and preview a design at the size you plan to print.</DialogDescription>
         </DialogHeader>
+        <Input type="search" aria-label="Search starters" placeholder="Search designs, purposes or fields" value={query} onChange={(e) => setQuery(e.target.value)} />
         <div className="flex flex-wrap items-center gap-2">
           <div role="group" aria-label="Use case" className="flex flex-wrap gap-1">
             {[{ id: "all" as const, name: "All" }, ...CATEGORIES].map((c) => (
@@ -78,21 +78,12 @@ export function GalleryDialog({ open, onOpenChange, onCreated }: { open: boolean
             ))}
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2 text-sm">
-          <span className="text-muted-foreground">Preview at</span>
-          <ToggleGroup type="single" variant="outline" size="sm" spacing={0} value={preview} onValueChange={(v) => v && setPreview(v)} aria-label="Preview size">
-            {PREVIEW_SIZES.map((s) => (
-              <ToggleGroupItem key={s.id} value={s.id} className="text-xs">
-                {s.label}
-              </ToggleGroupItem>
-            ))}
-          </ToggleGroup>
-        </div>
-        <ul className="grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-3" aria-label="Starters">
-          {shown.map((g) => {
-            const t = previews.get(g.id)!;
-            const sizeId = preview === "own" ? g.sizeId : preview;
-            const size = SIZES.find((s) => s.id === sizeId);
+        {controls}
+        {!shown.length && <p className="text-sm text-muted-foreground">No matching designs. Try another size or clear a filter.</p>}
+        <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(220px,100%),1fr))] gap-3" aria-label="Starters">
+          {shown.map(({ item: g, fit, t }) => {
+            const sizeId = fit?.size.id ?? g.sizeId;
+            const size = sizeById(sizeId);
             return (
               <li key={g.id}>
                 <button
@@ -101,17 +92,18 @@ export function GalleryDialog({ open, onOpenChange, onCreated }: { open: boolean
                     picked?.id === g.id && "border-primary ring-2 ring-primary",
                   )}
                   aria-pressed={picked?.id === g.id}
-                  onClick={() => setPicked(g)}
+                  onClick={() => { setPicked(g); if (picked !== g) setName(""); }}
                   onDoubleClick={() => {
                     setPicked(g);
                     void create(g);
                   }}
                 >
                   <div className="flex h-24 items-center justify-center rounded-md bg-muted/60 p-2">
-                    <TemplateThumb template={t} sizeId={sizeId} printer={size?.printer ?? "M2_H"} marginMm={marginMm} maxW={190} maxH={80} title={size?.name} />
+                    <TemplateThumb template={t} sizeId={sizeId} device={fit?.device} printer={size?.printer ?? "M2_H"} marginMm={marginMm} maxW={190} maxH={80} title={size?.name} />
                   </div>
                   <span className="text-sm font-medium">{g.name}</span>
                   <span className="text-xs text-muted-foreground">{g.description}</span>
+                  {size && <span className="mt-auto text-xs font-medium">{sizePrinterName(size)} · {size.name}{fit && !fit.close && " · Check layout"}</span>}
                 </button>
               </li>
             );
@@ -120,13 +112,13 @@ export function GalleryDialog({ open, onOpenChange, onCreated }: { open: boolean
         <DialogFooter className="items-end gap-3 sm:justify-between">
           <div className="w-full max-w-sm space-y-1.5">
             <UiLabel htmlFor="gallery-name">Name</UiLabel>
-            <Input id="gallery-name" value={name} placeholder={picked?.name ?? "Pick a starter"} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === "Enter" && void create()} />
+            <Input id="gallery-name" value={name} placeholder={selected?.item.name ?? "Pick a starter"} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === "Enter" && void create()} />
           </div>
           <div className="flex gap-2">
             <Button variant="outline" onClick={() => onOpenChange(false)}>
               Cancel
             </Button>
-            <Button disabled={!picked || busy} onClick={() => void create()}>
+            <Button disabled={!selected || busy} onClick={() => void create()}>
               Create and open
             </Button>
           </div>

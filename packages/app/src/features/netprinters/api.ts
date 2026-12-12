@@ -6,82 +6,19 @@
 import { useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { create } from "zustand";
-import { setExtraPrinters, type PrinterProfile } from "@labebal/core";
+import { setExtraPrinters } from "@labebal/core";
 import { json, send } from "../data/api";
 import { useLabelStore } from "../labels/store";
 import { apiRoot } from "../../lib/base";
 
-export interface NetPrinter {
-  id: string;
-  name: string;
-  host: string;
-  port: number;
-  language: "zpl";
-  model: string;
-  dpi: number;
-  headDots: number;
-  thermal: "direct" | "transfer" | "both";
-  updatedAt: string;
-  updatedBy: string;
-}
-
-export interface NetPrinterDetection {
-  model: string;
-  firmware: string;
-  dpi: number;
-  headDots: number;
-  printWidth?: number;
-  method?: "direct" | "transfer";
-  mediaType?: string;
-  darkness?: number;
-}
-
-export interface NetPrinterStatus {
-  reachable: boolean;
-  error?: string;
-  paperOut?: boolean;
-  paused?: boolean;
-  headOpen?: boolean;
-  ribbonOut?: boolean;
-  overTemp?: boolean;
-  underTemp?: boolean;
-  thermalTransfer?: boolean;
-  remaining?: number;
-  queued?: number;
-  problem?: string;
-}
+import { netIdOfModel, netProfile, type NetPrinter, type NetPrinterDetection } from "./transport";
+export * from "./transport";
 
 export const NET_PRINTERS_KEY = ["netprinters"] as const;
-export const netModel = (id: string) => `zpl:${id}`;
-export const netIdOfModel = (model: string | null | undefined) => (model?.startsWith("zpl:") ? model.slice(4) : null);
-
 export const fetchNetPrinters = () => fetch(`${apiRoot()}/netprinters`).then((r) => json<NetPrinter[]>(r));
-export const fetchNetStatus = (id: string) =>
-  fetch(`${apiRoot()}/netprinters/${encodeURIComponent(id)}/status`).then(async (r) => (await r.json()) as NetPrinterStatus);
 
 export function useNetPrinters() {
   return useQuery({ queryKey: NET_PRINTERS_KEY, queryFn: fetchNetPrinters, staleTime: 60_000 });
-}
-
-/** A network printer as a printer profile (model "zpl:<id>"), so pickers, sizes and rendering treat it like any printer. */
-export function netProfile(p: NetPrinter): PrinterProfile {
-  const dpmm = p.dpi / 25.4;
-  return {
-    model: netModel(p.id),
-    name: p.name,
-    dpi: p.dpi,
-    headDots: p.headDots,
-    direction: "top",
-    // Darkness relative to the printer's own setting (^MD).
-    densityMin: -15,
-    densityMax: 15,
-    densityDefault: 0,
-    densityRelative: true,
-    maxTapeMm: Math.floor((p.headDots / dpmm) * 10) / 10 + 2,
-    family: "zpl",
-    thermal: p.thermal,
-    custom: true,
-  };
 }
 
 /** Bumped when the network printer profiles change, so derived printer lists re-render. */

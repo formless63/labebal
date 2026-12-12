@@ -28,6 +28,7 @@ import { STARTERS, makeStarter, type StarterId } from "./starters";
 import { TemplateThumb } from "./TemplateThumb";
 import { LibraryParts } from "./LibraryParts";
 import { RoleGate, useCan } from "../auth/me-client";
+import { matchesSearch, useMediaDiscovery } from "../gallery/MediaDiscovery";
 import { GalleryDialog } from "../gallery/GalleryDialog";
 import { PackBadge } from "../packs/PackBadge";
 import { ExportPackDialog, type ExportPackTarget } from "../packs/ExportPackDialog";
@@ -46,6 +47,7 @@ export function TemplatesPage() {
   const [filter, setFilter] = useState<TemplateFilter>(EMPTY_TEMPLATE_FILTER);
   const [creating, setCreating] = useState(false);
   const [gallery, setGallery] = useState(false);
+  const media = useMediaDiscovery();
   const canEdit = useCan("editor");
   const [renaming, setRenaming] = useState<Template | null>(null);
   const [deleting, setDeleting] = useState<Template | null>(null);
@@ -90,7 +92,9 @@ export function TemplatesPage() {
   const filtering = activeCount(filter) > 0;
   const shown = (lib?.templates ?? [])
     .filter((t) => !filtering || matchTemplate(filter, facts.get(t.id)!))
-    .filter((t) => !q || `${t.name} ${t.description ?? ""} ${(t.tags ?? []).join(" ")}`.toLowerCase().includes(q.toLowerCase()));
+    .filter((t) => matchesSearch(t, q))
+    .map((t) => ({ t, fit: media.match(t) }))
+    .filter(({ fit }) => !media.active || fit);
 
   const duplicate = async (t: Template) => {
     const copy: Template = { ...structuredClone(t), id: newTemplateId(), name: `${t.name} copy` };
@@ -125,26 +129,26 @@ export function TemplatesPage() {
         </>
       }
     >
-      <p className="-mt-3 text-sm text-muted-foreground">A template is the design; labels fill in its fields. Templates reflow to every label size.</p>
+      {media.controls}
       {isLoading && <p className="text-muted-foreground">Loading…</p>}
       {error && <p className="text-destructive">Could not load the library: {String(error)}</p>}
       {lib && !shown.length && (
         <div className="rounded-lg border border-dashed p-10 text-center text-muted-foreground">
-          {q ? "No templates match." : "No templates yet."}{" "}
-          {!q && (
+          {q || filtering || media.active ? "No templates match. Try another size or clear a filter." : "No templates yet."}{" "}
+          {!q && !filtering && !media.active && canEdit && (
             <Button variant="link" onClick={() => setCreating(true)}>
               Create one
             </Button>
           )}
         </div>
       )}
-      <div className="grid grid-cols-[repeat(auto-fill,minmax(260px,1fr))] gap-4">
-        {shown.map((t) => {
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(min(260px,100%),1fr))] gap-4">
+        {shown.map(({ t, fit }) => {
           const used = usage.get(t.id) ?? [];
           return (
             <div key={t.id} className="group flex flex-col overflow-hidden rounded-xl border bg-card shadow-xs transition-shadow hover:shadow-md">
               <Link href={`/templates/${encodeURIComponent(t.id)}`} className="flex h-36 items-center justify-center bg-muted/60 p-4" title="Open in the editor">
-                <TemplateThumb template={t} label={used[0]} maxW={220} maxH={100} />
+                <TemplateThumb template={t} label={used[0]} device={fit?.device} sizeId={fit?.size.id} marginMm={fit ? media.marginMm : undefined} maxW={220} maxH={100} />
               </Link>
               <div className="flex items-start gap-2 p-3">
                 <div className="min-w-0 flex-1 space-y-1">
@@ -153,7 +157,7 @@ export function TemplatesPage() {
                   </Link>
                   <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
                     <span>
-                      {t.design.w} × {t.design.h} mm
+                      {fit ? fit.caption + (fit.close ? "" : " · Check layout") : `${t.design.w} × ${t.design.h} mm`}
                     </span>
                     <span>·</span>
                     <UsedBy labels={used} />

@@ -15,6 +15,7 @@ const isStatic = (u) =>
   u.pathname.startsWith("/api/icons/");
 const isData = (u) => ["/api/library", "/api/runs", "/api/boards", "/api/assets", "/api/history", "/api/settings"].includes(u.pathname)
   || /^\/api\/assets\/[^/]+$/.test(u.pathname);
+const isStation = (url) => new URL(url).pathname.startsWith("/station/");
 const binding = (id) => new URL("/.client/" + id, self.location.origin).href;
 
 // Scope survives a worker restart, but a new window must establish its own binding.
@@ -71,6 +72,12 @@ self.addEventListener("message", (e) => {
 // arbitrary navigations, RSC payloads, counter reservations or write responses.
 async function read(req, clientId) {
   const u = new URL(req.url);
+  // A worker installed by the regular app can also control a newly opened kiosk tab.
+  // Do not consult, populate or fall back to its caches, even for fonts and images.
+  if (clientId) {
+    const client = await self.clients.get(clientId);
+    if (client && isStation(client.url)) return fetch(req, { cache: "no-store" });
+  }
   const shell = req.mode === "navigate";
   const asset = isStatic(u);
   const cache = await (shell ? caches.open(SHELL) : asset ? caches.open(STATIC) : dataCache(clientId)).catch(() => undefined);
@@ -93,6 +100,7 @@ self.addEventListener("fetch", (e) => {
   const req = e.request;
   const u = new URL(req.url);
   if (u.origin !== self.location.origin || req.method !== "GET") return;
+  if (isStation(req.url) || req.cache === "no-store") return;
   if (req.mode === "navigate" || isStatic(u) || isData(u)) e.respondWith(read(req, e.clientId));
 });
 `;

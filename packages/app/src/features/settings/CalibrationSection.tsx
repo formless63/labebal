@@ -3,17 +3,19 @@
 import { useEffect, useRef, useState } from "react";
 import { IconPrinter, IconRestore } from "@tabler/icons-react";
 import { toast } from "sonner";
-import { allMaterials, allPrinters, feedOf, labelPixels, materialDensity, mediaKindById, printerFor, renderTestPattern, sizesFor, tintDots, type PrintTaskName } from "@labebal/core";
+import { allMaterials, allPrinters, labelPixels, materialDensity, printerFor, sizesFor, tintDots, type PrintTaskName } from "@labebal/core";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { Label as UiLabel } from "../../components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../components/ui/select";
 import { Switch } from "../../components/ui/switch";
-import { feedPadding, offsetFor, padCanvas, shiftCanvas } from "../labels/calibration";
+import { alignmentPattern, printAlignment } from "../printers/test-pattern";
+import { useCan } from "../auth/me-client";
+import { offsetFor, presetDensity } from "../labels/calibration";
 import { usePrinters } from "../labels/printer";
 import { useLabelStore } from "../labels/store";
 import { usePrinterStore } from "../printers/store";
-import { printerKey, printerSetup } from "../printers/targets";
+import { printerKey } from "../printers/targets";
 import { saveSharedCalibration, serialOfKey, useOwnOffset } from "../printers/calibrations";
 import { MediaKindPicker, PrintTaskPicker } from "../printers/pickers";
 
@@ -48,32 +50,18 @@ export function CalibrationSection() {
     else setSettings({ offsets: { ...(settings.offsets ?? {}), [model]: next } });
   };
 
-  // Same rule as printing: along the feed the image grows at the leading edge, across the head it shifts.
-  const pattern = (density: number) => {
-    const f = feedPadding(feedOf(size), off.x, off.y);
-    const base = renderTestPattern({ ...px, caption: `${shortName(model)} D${density} ${fmt(off.x)}/${fmt(off.y)}` });
-    return padCanvas(f.dx || f.dy ? shiftCanvas(base, f.dx, f.dy) : base, f.padLeft, f.padTop);
-  };
-
+  const density = model === settings.printer ? settings.density : presetDensity(settings, model, settings.material);
+  const printAccess = useCan("printer");
   useEffect(() => {
-    if (preview.current) tintDots(pattern(settings.density), [17, 17, 17], preview.current);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [model, size.id, off.x, off.y, settings.density]);
+    if (preview.current) tintDots(alignmentPattern(printer, size, off, density), [17, 17, 17], preview.current);
+  }, [printer, size, off.x, off.y, density]);
 
   async function printPattern() {
-    const levels = allLevels ? range(printer.densityMin, printer.densityMax) : [settings.density];
-    // Same label type / print task / printer offset as a real print on this printer.
-    const setup = printerSetup(p, { settings: { ...settings, printer: model, sizeId: size.id }, printer, size });
+    const levels = allLevels ? range(printer.densityMin, printer.densityMax) : [density];
     try {
       for (const d of levels) {
-        const r = await p.connection.print([{ canvas: pattern(d), qty: 1, name: `Test pattern D${d}` }], {
-          density: d,
-          direction: feedOf(size),
-          labelType: mediaKindById(setup.mediaKind).labelType,
-          printTask: tryTask ?? setup.printTask,
-        });
-        if (r.status === "cancelled") return;
-        if (r.status === "failed") throw new Error(r.error ?? "Print failed");
+        const ctx = { settings: { ...settings, printer: model, sizeId: size.id, density: d }, printer, size };
+        await printAlignment(p.connection, ctx, off, tryTask);
       }
       toast.success(levels.length > 1 ? `Printed ${levels.length} test patterns` : "Printed a test pattern");
     } catch (e) {
@@ -83,7 +71,7 @@ export function CalibrationSection() {
 
   // The frame sits on the outermost dots, so any offset moves part of it off the label.
   const shifted = off.x !== 0 || off.y !== 0;
-  const canPrint = p.connected && !p.busy && p.model === model;
+  const canPrint = printAccess && p.connected && !p.busy && p.model === model;
   const scale = Math.min(12, 520 / size.widthMm);
   const bandW = px.w / px.dpmm, bandH = px.h / px.dpmm;
 
@@ -256,4 +244,3 @@ export function CalibrationSection() {
 }
 
 const range = (a: number, b: number) => Array.from({ length: b - a + 1 }, (_, i) => a + i);
-const fmt = (n: number) => (n >= 0 ? `+${n}` : String(n));

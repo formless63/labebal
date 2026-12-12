@@ -1,4 +1,4 @@
-import { matchRoll, thermalFor, type PrinterSnapshot } from "@labebal/core";
+import { matchRoll, sizeFits, tapeWidthMm, thermalFor, type PrinterSnapshot } from "@labebal/core";
 import type { PrintContext } from "../labels/print";
 
 export function hardwareIssue(p: PrinterSnapshot, ctx: PrintContext, online: boolean) {
@@ -10,6 +10,10 @@ export function hardwareIssue(p: PrinterSnapshot, ctx: PrintContext, online: boo
   if (p.live?.lidClosed === false) return "Close the printer lid.";
   if (p.live?.paperInserted === false) return "Load a roll.";
   if (p.live?.ribbonInserted === false && thermalFor(ctx.printer, ctx.settings.material, p.live.thermal).ribbon) return "Load a ribbon.";
+  if (!sizeFits(ctx.size, ctx.printer)) return "Choose a size that fits " + ctx.printer.name + ".";
+  const width = p.roll?.widthMm;
+  if (width && Math.abs(width - tapeWidthMm(ctx.size)) >= 0.6)
+    return "The loaded roll is " + width + " mm wide. Select matching stock or change the roll.";
   const match = p.roll && matchRoll(p.roll, ctx.printer, ctx.settings.learnedRolls);
   if ((match && match.sizeId !== ctx.size.id) || (p.media && Math.abs(p.media.widthMm - ctx.size.heightMm) >= 0.6))
     return `Load ${ctx.size.name} or change the size.`;

@@ -8,6 +8,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   IconChevronRight,
+  IconTable,
   IconDots,
   IconDownload,
   IconFileTypePdf,
@@ -53,6 +54,7 @@ import { ancestors, buildTree, folderOf, normalizeFolder, renamedFolder, useLibr
 import { IMPORT_ACCEPT, importDesignFiles } from "../library/import";
 import { LIBRARY_KEY, useLibraryActions } from "./api";
 import { isInverted, usePrintContext } from "./context";
+import { LabelGrid } from "./LabelGrid";
 import { LabelPreview } from "./LabelPreview";
 import { NewLabelDialog } from "./NewLabelDialog";
 import { useLabelStore } from "./store";
@@ -92,6 +94,7 @@ export function LabelList({ lib }: { lib: Library }) {
   const [checked, setChecked] = useState<Set<string>>(new Set());
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [grid, setGrid] = useState(false);
   const [packExport, setPackExport] = useState<ExportPackTarget | null>(null);
   // Folder the "New label" picker adds to (null: closed).
   const [newIn, setNewIn] = useState<string | null>(null);
@@ -551,6 +554,7 @@ export function LabelList({ lib }: { lib: Library }) {
         <div className="flex items-center gap-2">
           <h2 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Labels</h2>
           <Input className="h-8" placeholder="Search…" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Search labels" />
+          {canEdit && <Button size="sm" variant="outline" onClick={() => setGrid(true)} title="Edit labels in a grid"><IconTable /> Grid</Button>}
         </div>
         <ActiveTagChips tags={filter.tags} onRemove={(t) => setFilter({ ...filter, tags: filter.tags.filter((x) => x !== t) })} />
         <div className="flex items-center gap-1">
@@ -655,6 +659,7 @@ export function LabelList({ lib }: { lib: Library }) {
         </DropdownMenu>
         <input ref={fileInput} type="file" accept={IMPORT_ACCEPT} multiple hidden onChange={(e) => (onFiles(e.target.files), (e.target.value = ""))} />
       </div>
+      {grid && canEdit && <LabelGrid lib={lib} checked={checked} onClose={() => setGrid(false)} />}
       {packExport && <ExportPackDialog target={packExport} onClose={() => setPackExport(null)} />}
       <NewLabelDialog lib={lib} open={newIn !== null} onOpenChange={(o) => !o && setNewIn(null)} folder={newIn ?? ""} currentTemplateId={current?.templateId} />
     </aside>

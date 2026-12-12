@@ -123,4 +123,30 @@ describe("packs on a database", () => {
     expect(lib.packs).toBeUndefined();
     expect(await db.select().from(schema.packItems)).toHaveLength(0);
   });
+
+  it("offers Handling for review and rejects a stale selection before changing the library", async () => {
+    const { packsView, installPack } = await import("./packs");
+    const view = await packsView();
+    const listing = view.sources[0].index?.packs.find((p) => p.id === "handling")!;
+    expect(listing.reviewId).toMatch(/^[a-f0-9]{64}$/);
+    expect(view.installed.some((p) => p.id === "handling")).toBe(false);
+    await expect(installPack("builtin-examples", "handling", null, "0".repeat(64))).rejects.toThrow("changed after preview");
+    expect(await db.select().from(schema.packItems)).toHaveLength(0);
+    const result = await installPack("builtin-examples", "handling", [listing.labels[0].id], listing.reviewId);
+    expect(result.inserted).toBe(2);
+    expect((await packsView()).installed.find((p) => p.id === "handling")).toMatchObject({ enabled: true, counts: { templates: 1, labels: 1 } });
+  });
+
+  it("keeps source credentials, account identifiers and private listings out of other operators’ views", async () => {
+    const { OPEN_IDENTITY } = await import("../features/auth/identity");
+    const { packsView } = await import("./packs");
+    await db.insert(schema.packSources).values({ id: "source", kind: "url", input: "private-source", token: "sensitive-value" });
+    await db.insert(schema.githubAccounts).values({ id: "own-id", scope: "other", login: "own-login", githubId: 1, kind: "app", token: "sensitive-value" });
+    await db.insert(schema.packSourceGithub).values({ sourceId: "source", accountId: "own-id", owner: "repo", repo: "content", ref: "HEAD" });
+    const editor = await packsView({ ...OPEN_IDENTITY, role: "editor" });
+    expect(JSON.stringify(editor)).not.toMatch(/private-source|own-id|own-login|sensitive-value|file:\/\//);
+    const admin = await packsView({ ...OPEN_IDENTITY, role: "admin" });
+    expect(JSON.stringify(admin)).not.toMatch(/own-id|own-login|sensitive-value/);
+    expect(admin.sources.find((s) => s.id === "source")?.input).toBe("private-source");
+  });
 });

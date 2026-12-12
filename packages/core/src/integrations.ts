@@ -256,7 +256,7 @@ export function checkFetchUrl(input: string): { ok: true; url: URL } | { ok: fal
 
 /**
  * Whether `host` (and its resolved address) is on an allow list such as
- * `LABEBAL_FETCH_ALLOW="n8n.lan,192.168.1.20,10.0.0.0/8"` (`*` = everything).
+ * `LABEBAL_FETCH_ALLOW="relay.example.org,192.0.2.20,198.51.100.0/24"` (`*` = everything).
  */
 export function isAllowListed(allow: string | undefined, host: string, address?: string): boolean {
   if (!allow?.trim()) return false;

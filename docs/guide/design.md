@@ -11,6 +11,21 @@ have hundreds of labels, and editing it updates them all.
 fields, or start a **new design**, which opens the editor. More starting points
 are under **Templates > New from gallery**.
 
+Search **Templates** or filter **New from gallery** by purpose. Use
+**Printer** and **Compatible media** to compare designs at the target size.
+**Current size** uses the toolbar selection. Clear **Close fits only** to
+see more options, then check the reflow and print warnings. For ready-made
+labels and icon sets, see [Community packs](./community).
+
+## Edit many labels
+
+Editors can choose **Grid** in the Print library. Filter by template before
+pasting a block of spreadsheet cells. Shift-click a range or use the header
+checkbox to select all matches across pages. Duplicate rows, move them to a
+folder, change tags or fill a shared field. Copies are independent of linked
+data. Open **Review edits**, undo unwanted rows and choose **Save all**.
+Changing filters clears the selection and keeps staged edits.
+
 ## The editor
 
 ![The template editor with the Label Muncher open](/screens/editor-light.png)

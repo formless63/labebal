@@ -43,6 +43,11 @@ export interface PrinterProfile {
   rfid?: boolean;
   /** Widest tape / label roll that fits the printer, mm (across the head). */
   maxTapeMm: number;
+  minTapeMm?: number;
+  minLengthMm?: number;
+  maxLengthMm?: number;
+  /** Driver and media metadata only, awaiting an actual test print. */
+  unverified?: boolean;
   /** Driver family (default "niimbot"). */
   family?: PrinterFamily;
   /** Direct thermal, thermal transfer or both (default "transfer"). */
@@ -59,6 +64,10 @@ export const PRINTERS: PrinterProfile[] = [
   { model: "N1", name: "Niimbot N1 / B18", dpi: 203, headDots: 96, direction: "left", densityMin: 1, densityMax: 3, densityDefault: 2, rfid: true, maxTapeMm: 15, family: "niimbot", thermal: "transfer" },
   // headDots: the real M2 reports a 576-dot printhead (docs/printers/m2-probe.json); niimbluelib's table says 567.
   { model: "M2_H", name: "Niimbot M2", dpi: 300, headDots: 576, direction: "top", densityMin: 1, densityMax: 5, densityDefault: 3, rfid: true, maxTapeMm: 50, family: "niimbot", thermal: "transfer" },
+  // niimbluelib model IDs 4096 (B1 task), 2304/2305 (D110 task).
+  // Manufacturer stock limits, no assumption of support for Pro or M variants.
+  { model: "B1", name: "Niimbot B1", dpi: 203, headDots: 384, direction: "top", densityMin: 1, densityMax: 5, densityDefault: 3, minTapeMm: 20, maxTapeMm: 50, minLengthMm: 20, maxLengthMm: 200, family: "niimbot", thermal: "direct", unverified: true },
+  { model: "D110", name: "Niimbot D110", dpi: 203, headDots: 96, direction: "left", densityMin: 1, densityMax: 3, densityDefault: 2, minTapeMm: 8, maxTapeMm: 15, minLengthMm: 20, maxLengthMm: 200, family: "niimbot", thermal: "direct", unverified: true },
   // Brother P-touch (TZe tape, ink in the cassette): 180 dpi, 128 pins, tape up to 24 mm. No darkness control.
   { model: "PT-D610BT", name: "Brother PT-D610BT", dpi: 180, headDots: 128, direction: "left", densityMin: 1, densityMax: 1, densityDefault: 1, maxTapeMm: 24, family: "brother-pt", thermal: "transfer", ink: "cassette" },
 ];
@@ -408,10 +417,19 @@ export const feedOf = (s: LabelSize): "left" | "top" => s.feed ?? printerFor(s.p
 /** Width of the roll across the printhead, mm. */
 export const tapeWidthMm = (s: LabelSize) => (feedOf(s) === "left" ? s.heightMm : s.widthMm);
 /** The roll fits in this printer (anything wider than the head is simply not printed at the edges). */
-export const sizeFits = (s: LabelSize, p: PrinterProfile) => tapeWidthMm(s) <= p.maxTapeMm + 0.01;
+export function sizeFits(s: LabelSize, p: PrinterProfile) {
+  const width = tapeWidthMm(s);
+  const length = feedLengthMm(s);
+  return width <= p.maxTapeMm + 0.01 && width >= (p.minTapeMm ?? 0) - 0.01
+    && length >= (p.minLengthMm ?? 0) - 0.01 && length <= (p.maxLengthMm ?? Infinity) + 0.01;
+}
 
 /** A size belongs to this printer: made for the model, or for its whole family ("zpl" sizes on every ZPL printer). */
-const ownSize = (s: LabelSize, p: PrinterProfile) => s.printer === p.model || (familyOf(p) !== "niimbot" && s.printer === familyOf(p) && sizeFits(s, p));
+const ownSize = (s: LabelSize, p: PrinterProfile) => {
+  // Reuse the same physical sizes so existing board tiles work across printers.
+  const range = p.model === "B1" ? "M2_H" : p.model === "D110" ? "N1" : p.model;
+  return sizeFits(s, p) && (s.printer === p.model || s.printer === range || (familyOf(p) !== "niimbot" && s.printer === familyOf(p)));
+};
 /** Sizes sold for this printer, plus custom sizes that fit it. */
 export const sizesFor = (model: string) => {
   const p = printerFor(model);
@@ -502,6 +520,8 @@ export interface RollInfo {
   type: number;
   /** Label length along the feed incl. gap, and the gap, in dots (if the printer reports it). */
   totalDots?: number;
+  /** Physical roll width in mm when reported by the paper sensor. */
+  widthMm?: number;
   gapDots?: number;
   /** Ribbon (thermal transfer) tag, when present. */
   ribbon?: { barcode: string; serial?: string; total: number; used: number } | null;
@@ -541,9 +561,12 @@ const LABEL_TYPE_TRANSPARENT = 5;
  * known barcode first, then label length along the feed (+ roll capacity).
  */
 export function matchRoll(roll: RollInfo, printer: PrinterProfile, learned: Record<string, { sizeId: string; materialId?: string }> = {}) {
-  const known = learned[roll.barcode] ?? KNOWN_ROLLS[roll.barcode];
+  const saved = Object.hasOwn(learned, roll.barcode) ? learned[roll.barcode] : undefined;
+  const known = saved ?? (printer.thermal !== "direct" && Object.hasOwn(KNOWN_ROLLS, roll.barcode) ? KNOWN_ROLLS[roll.barcode] : undefined);
   const knownSize = known && sizeById(known.sizeId);
-  if (known && knownSize && sizeFits(knownSize, printer)) return { ...known, sure: true };
+  const widthMatches = (size: LabelSize) => !roll.widthMm || Math.abs(tapeWidthMm(size) - roll.widthMm) < 0.6;
+  if (known && knownSize && sizeFits(knownSize, printer) && widthMatches(knownSize) && usableSizes(printer.model).some((s) => s.id === knownSize.id))
+    return { ...known, sure: true };
   const materialId = roll.type === LABEL_TYPE_TRANSPARENT ? "transparent" : undefined;
   if (!roll.totalDots) return null;
   const dpmm = printer.dpi / 25.4;
@@ -553,6 +576,7 @@ export function matchRoll(roll: RollInfo, printer: PrinterProfile, learned: Reco
   const lens = [pitchMm, pitchMm - gapMm, pitchMm - 2];
   let best: { size: LabelSize; score: number } | null = null;
   for (const s of sizesFor(printer.model)) {
+    if (!widthMatches(s)) continue;
     const len = feedLengthMm(s);
     let score = Math.min(...lens.map((l) => Math.abs(l - len)));
     if (s.perRoll && roll.total) score += Math.min(2, Math.abs(s.perRoll - roll.total) / 100);
@@ -592,7 +616,7 @@ export function resolveMediaKind(o: { override?: MediaKind | null; rollType?: nu
   if (fromRoll) return fromRoll;
   const size = o.sizeId ? sizeById(o.sizeId) : undefined;
   if (size?.media) return size.media;
-  const mat = o.materialId ? MATERIALS.find((m) => m.id === o.materialId) : undefined;
+  const mat = o.materialId ? allMaterials().find((m) => m.id === o.materialId) : undefined;
   return mat?.media ?? "gap";
 }
 

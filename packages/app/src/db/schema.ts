@@ -3,6 +3,8 @@
  * unchanged. Documents are stored as JSONB so the label model can
  * evolve without migrations; columns exist for what we query/sort by.
  */
+import { sql } from "drizzle-orm";
+import type { RuleSpec } from "../features/automation/model";
 import { bigint, boolean, customType, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
 import type { CounterReset, CounterScope, DataColumn, DataRow, DatasetLink, Label, LabelComponent, LabelNode, ReservedRange, Template, TextStyle } from "@labebal/core";
 
@@ -660,3 +662,73 @@ export const netPrinters = pgTable("label_net_printers", {
   updatedBy: text("updated_by").notNull().default(""),
 });
 /* ============================================================ end network printers */
+
+/** Server-owned kiosk configuration. Missing boards or printers disable printing until reassigned. */
+export const stations = pgTable("label_stations", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  boardId: text("board_id").notNull(),
+  printerId: text("printer_id").notNull(),
+  enabled: boolean("enabled").notNull(),
+  columns: integer("columns").notNull(),
+  revision: text("revision").notNull(),
+  refresh: integer("refresh").notNull().default(0),
+  lastSeen: timestamp("last_seen", { withTimezone: true }),
+});
+
+/** A tap reserves a physical print. Keep event IDs even after deleting the station. */
+export const stationReceipts = pgTable(
+  "label_station_receipts",
+  {
+    eventId: text("event_id").primaryKey(),
+    stationId: text("station_id").notNull(),
+    operator: text("operator").notNull(),
+    version: text("version").notNull(),
+    labelId: text("label_id").notNull(),
+    printerId: text("printer_id").notNull(),
+    qty: integer("qty").notNull(),
+    printed: integer("printed").notNull().default(0),
+    status: text("status").$type<"pending" | "uncertain" | "sent" | "failed" | "resolved">().notNull(),
+    claimedAt: timestamp("claimed_at", { withTimezone: true }).notNull().defaultNow(),
+    dispatchedAt: timestamp("dispatched_at", { withTimezone: true }),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+  },
+  (t) => [uniqueIndex("label_station_outstanding").on(t.stationId).where(sql`status in ('pending', 'uncertain')`)],
+);
+
+// Automation stores only key and row digests for change detection.
+export const automationRules = pgTable("label_automation_rules", {
+  id: text("id").primaryKey(),
+  revision: text("revision").notNull(),
+  spec: jsonb("spec").$type<RuleSpec>().notNull(),
+  enabled: boolean("enabled").notNull().default(false),
+  issue: text("issue").notNull().default(""),
+  state: jsonb("state").$type<{
+    pins: string[];
+    seen: Record<string, string>;
+    checked: number;
+    next: number | null;
+    source: string;
+  }>(),
+});
+
+// Keep an audit trail independent of rule deletion. Once claimed, the
+// station receipt remains the single source of truth for dispatch status.
+export const automationJobs = pgTable("label_automation_jobs", {
+  id: text("id").primaryKey(),
+  token: text("token").notNull().unique(),
+  ruleId: text("rule_id").notNull(),
+  revision: text("revision").notNull(),
+  name: text("name").notNull(),
+  stationId: text("station_id").notNull(),
+  destination: text("destination").notNull(),
+  pin: text("pin").notNull(),
+  tile: integer("tile").notNull(),
+  automatic: boolean("automatic").notNull(),
+  sourceKey: text("source_key").notNull(),
+  sourceValue: text("source_value").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  status: text("status").$type<"queued" | "claimed" | "cancelled" | "expired">().notNull().default("queued"),
+  eventId: text("event_id").unique(),
+}, (t) => [index("label_automation_station").on(t.stationId, t.status, t.createdAt), index("label_automation_rule").on(t.ruleId, t.createdAt)]);

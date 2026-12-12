@@ -15,32 +15,8 @@ import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import type { Label } from "@labebal/core";
 
-export const FOLDER_TAG = "folder:";
-
-export const folderOf = (l: Pick<Label, "tags">): string => {
-  const t = l.tags?.find((x) => x.startsWith(FOLDER_TAG));
-  return t ? normalizeFolder(t.slice(FOLDER_TAG.length)) : "";
-};
-
-export const normalizeFolder = (path: string) =>
-  path
-    .split("/")
-    .map((s) => s.trim())
-    .filter(Boolean)
-    .join("/");
-
-/** The label with its folder tag replaced ("" = no folder). */
-export function withFolder(l: Label, path: string): Label {
-  const p = normalizeFolder(path);
-  const tags = (l.tags ?? []).filter((t) => !t.startsWith(FOLDER_TAG));
-  if (p) tags.push(FOLDER_TAG + p);
-  const { tags: _old, ...rest } = l;
-  void _old;
-  return tags.length ? { ...rest, tags } : rest;
-}
-
-/** Tags shown as tags (without the folder tag). */
-export const plainTags = (l: Pick<Label, "tags">) => (l.tags ?? []).filter((t) => !t.startsWith(FOLDER_TAG));
+import { folderOf, normalizeFolder } from "./metadata";
+export { FOLDER_TAG, folderOf, normalizeFolder, plainTags, withFolder } from "./metadata";
 
 export interface FolderNode {
   path: string;

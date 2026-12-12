@@ -2,7 +2,7 @@
 /**
  * Settings > Packs: sources (links to pack repos / files, plus the built-in
  * Examples) and the packs they offer, with install / enable / update /
- * remove per pack. Viewers see everything; changes need the admin role.
+ * remove per pack. Remote sources and changes need the admin role.
  */
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -18,7 +18,7 @@ import { Input } from "../../components/ui/input";
 import { ScrollArea } from "../../components/ui/scroll-area";
 import { Switch } from "../../components/ui/switch";
 import { useCan } from "../auth/me-client";
-import { TemplateThumb } from "../templates/TemplateThumb";
+import { PackThumb } from "./PackThumb";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../components/ui/select";
 import { useGithub } from "../github/api";
 import { GithubSection } from "../github/GithubSection";
@@ -27,6 +27,12 @@ import { itemLabel, type InstalledPackView, type PackListing, type PackSourceVie
 import { UpdateReviewDialog, useCheckNow, useUpdateCheck } from "./UpdateNotice";
 
 const PUBLIC = "__public";
+
+function safeHomepage(value?: string) {
+  if (!value || !URL.canParse(value)) return false;
+  const url = new URL(value);
+  return ["https:", "http:"].includes(url.protocol) && !url.username && !url.password;
+}
 
 const when = (s: string | null) => (s ? new Date(s).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "never");
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
@@ -45,7 +51,7 @@ function summary(r: SyncResult, verb: string) {
 }
 
 const counts = (c: PackListing["counts"]) =>
-  [c.templates && plural(c.templates, "template"), c.labels && plural(c.labels, "label"), c.datasets && plural(c.datasets, "dataset"), c.fonts && plural(c.fonts, "font"), c.assets && plural(c.assets, "image")]
+  [c.templates && plural(c.templates, "template"), c.labels && plural(c.labels, "label"), c.datasets && plural(c.datasets, "dataset"), c.fonts && plural(c.fonts, "font"), c.assets && plural(c.assets, "file")]
     .filter(Boolean)
     .join(" · ");
 
@@ -71,7 +77,7 @@ export function PacksSection() {
   const check = useQuery({
     queryKey: ["packs-check", remoteIds],
     queryFn: async () => (await Promise.allSettled(remoteIds.split(",").filter(Boolean).map((id) => actions.refresh(id)))).length,
-    enabled: !!remoteIds,
+    enabled: canAdmin && !!remoteIds,
     staleTime: Infinity,
     refetchOnWindowFocus: false,
   });
@@ -257,7 +263,7 @@ export function PacksSection() {
       )}
       {refreshing && <p className="text-xs text-muted-foreground">Checking sources for updates…</p>}
 
-      {data!.sources.map((s) => (
+      {data!.sources.filter((s) => canAdmin || s.kind === "builtin").map((s) => (
         <div key={s.id} className="space-y-3 rounded-lg border p-4">
           <div className="flex flex-wrap items-start gap-2">
             <div className="min-w-0 flex-1">
@@ -285,7 +291,7 @@ export function PacksSection() {
                 </div>
               ))}
             </div>
-            <Button size="sm" variant="ghost" disabled={busy === `ref:${s.id}`} onClick={() => void run(`ref:${s.id}`, () => actions.refresh(s.id), (r) => (r.lastError ? toast.error(r.lastError) : toast.success(`${r.name}: ${plural(r.index?.packs.length ?? 0, "pack")}`)))}>
+            <Button size="sm" variant="ghost" disabled={!canAdmin || busy === `ref:${s.id}`} onClick={() => void run(`ref:${s.id}`, () => actions.refresh(s.id), (r) => (r.lastError ? toast.error(r.lastError) : toast.success(`${r.name}: ${plural(r.index?.packs.length ?? 0, "pack")}`)))}>
               <IconRefresh /> Refresh
             </Button>
             {s.kind === "url" && canAdmin && (
@@ -334,7 +340,7 @@ export function PacksSection() {
                 <li key={p.id} className="flex flex-col gap-3 rounded-md bg-muted/40 p-3 sm:flex-row">
                   <div className="flex shrink-0 flex-wrap gap-1.5 sm:w-56">
                     {p.templates.slice(0, 3).map((t) => (
-                      <TemplateThumb key={t.id} template={t} label={p.labels.find((l) => l.templateId === t.id)} maxW={p.templates.length === 1 ? 200 : 100} maxH={56} title={t.name} />
+                      <PackThumb key={t.id} template={t} label={p.labels.find((l) => l.templateId === t.id)} maxW={p.templates.length === 1 ? 200 : 100} maxH={56} title={t.name} />
                     ))}
                   </div>
                   <div className="min-w-0 flex-1 space-y-1.5">
@@ -344,7 +350,7 @@ export function PacksSection() {
                         {p.version}
                         {p.author ? ` · ${p.author}` : ""}
                       </span>
-                      {p.homepage && (
+                      {safeHomepage(p.homepage) && (
                         <a className="text-xs text-muted-foreground underline" href={p.homepage} target="_blank" rel="noreferrer">
                           <IconExternalLink className="inline size-3" /> site
                         </a>
@@ -370,16 +376,9 @@ export function PacksSection() {
                     ) : inst ? (
                       <p className="text-xs text-muted-foreground">Installed {inst.version} from another source.</p>
                     ) : (
-                      <div className="flex flex-wrap gap-2">
-                        <Button size="sm" disabled={!canAdmin || !!busy} onClick={() => void run(`in:${p.id}`, () => actions.install(s.id, p.id), (r) => summary(r, "Installed"))}>
-                          <IconUpload /> {busy === `in:${p.id}` ? "Installing…" : "Install"}
-                        </Button>
-                        {p.labels.length > 1 && (
-                          <Button size="sm" variant="outline" disabled={!canAdmin || !!busy} onClick={() => setPicking({ source: s, pack: p })}>
-                            Choose labels…
-                          </Button>
-                        )}
-                      </div>
+                      <Button size="sm" variant="outline" disabled={!canAdmin || !!busy || !p.reviewId} onClick={() => setPicking({ source: s, pack: p })}>
+                        {busy === `in:${p.id}` ? "Installing…" : "Review and install"}
+                      </Button>
                     )}
                   </div>
                 </li>
@@ -391,8 +390,8 @@ export function PacksSection() {
 
       {orphans.length > 0 && (
         <div className="space-y-3 rounded-lg border border-dashed p-4">
-          <div className="font-medium">Installed, source not added</div>
-          <p className="text-xs text-muted-foreground">Add the pack&apos;s link again to get updates (e.g. a private repo: add it with its token).</p>
+          <div className="font-medium">Installed separately</div>
+          <p className="text-xs text-muted-foreground">An administrator can manage sources and updates.</p>
           {orphans.map((p) => (
             <div key={p.id} className="space-y-1.5 rounded-md bg-muted/40 p-3">
               <div className="font-medium">
@@ -413,7 +412,7 @@ export function PacksSection() {
           onInstall={(ids) => {
             const { source, pack } = picking;
             setPicking(null);
-            void run(`in:${pack.id}`, () => actions.install(source.id, pack.id, ids), (r) => summary(r, "Installed"));
+            void run(`in:${pack.id}`, () => actions.install(source.id, pack.id, ids, pack.reviewId), (r) => summary(r, "Installed"));
           }}
         />
       )}
@@ -422,7 +421,7 @@ export function PacksSection() {
 }
 
 /** Pick which of a pack's labels to install (templates always come along). */
-function PickLabelsDialog({ pack, onClose, onInstall }: { pack: PackListing; onClose: () => void; onInstall: (ids: string[]) => void }) {
+function PickLabelsDialog({ pack, onClose, onInstall }: { pack: PackListing; onClose: () => void; onInstall: (ids: string[] | null) => void }) {
   const [sel, setSel] = useState<Set<string>>(() => new Set(pack.labels.map((l) => l.id)));
   const [q, setQ] = useState("");
   const groups = useMemo(() => {
@@ -437,40 +436,58 @@ function PickLabelsDialog({ pack, onClose, onInstall }: { pack: PackListing; onC
   const toggle = (ids: string[], on: boolean) => setSel((s) => new Set(on ? [...s, ...ids] : [...s].filter((x) => !ids.includes(x))));
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent className="max-h-[92dvh] grid-cols-[minmax(0,1fr)] overflow-y-auto sm:max-w-2xl">
         <DialogHeader>
-          <DialogTitle>Choose labels from {pack.name}</DialogTitle>
-          <DialogDescription>All {plural(pack.templates.length, "template")} are installed; pick the labels you want. Updates then bring only these.</DialogDescription>
+          <DialogTitle>Review {pack.name} · {pack.version}</DialogTitle>
+          <DialogDescription>
+            {counts(pack.counts)}. Installing makes the pack available to everyone. All templates, datasets and files come with it.
+            {pack.labels.length > 0 && " Choose labels below. A partial selection also limits future updates."}
+            {" "}Only install sources you trust. Pictures may load from other sites after installation.
+          </DialogDescription>
         </DialogHeader>
-        <Input placeholder="Filter…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Filter labels" />
-        <ScrollArea className="h-80 rounded-md border">
-          <div className="space-y-3 p-3">
-            {groups.map(([folder, ls]) => (
-              <div key={folder}>
-                <label className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
-                  <Checkbox checked={ls.every((l) => sel.has(l.id)) ? true : ls.some((l) => sel.has(l.id)) ? "indeterminate" : false} onCheckedChange={(v) => toggle(ls.map((l) => l.id), v === true)} />
-                  {folder} ({ls.length})
-                </label>
-                <ul className="mt-1 space-y-0.5 pl-6">
-                  {ls.map((l) => (
-                    <li key={l.id}>
-                      <label className="flex items-center gap-2 text-sm">
-                        <Checkbox checked={sel.has(l.id)} onCheckedChange={(v) => toggle([l.id], v === true)} />
-                        {l.name}
-                      </label>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            ))}
-          </div>
-        </ScrollArea>
+        {pack.templates.length > 0 && <div className="flex max-w-full gap-2 overflow-x-auto p-1">
+          {pack.templates.map((t) => (
+            <div key={t.id} className="grid w-40 shrink-0 place-items-center gap-1 rounded-lg border p-2 text-center text-xs">
+              <PackThumb template={t} label={pack.labels.find((l) => l.templateId === t.id)} maxW={140} maxH={60} />
+              <span className="max-w-full break-words">{t.name} · {t.design.w} × {t.design.h} mm</span>
+            </div>
+          ))}
+        </div>}
+        {pack.warnings.map((w, i) => <p key={i} className="text-xs text-amber-700 dark:text-amber-400">{w}</p>)}
+        {pack.labels.length > 0 && <>
+          <Input placeholder="Filter…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Filter labels" />
+          <ScrollArea className="h-52 rounded-md border">
+            <div className="space-y-3 p-3">
+              {groups.map(([folder, ls]) => (
+                <div key={folder}>
+                  <label className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
+                    <Checkbox checked={ls.every((l) => sel.has(l.id)) ? true : ls.some((l) => sel.has(l.id)) ? "indeterminate" : false} onCheckedChange={(v) => toggle(ls.map((l) => l.id), v === true)} />
+                    {folder} ({ls.length})
+                  </label>
+                  <ul className="mt-1 space-y-0.5 pl-6">
+                    {ls.map((l) => {
+                      const t = pack.templates.find((t) => t.id === l.templateId);
+                      return <li key={l.id}>
+                        <label className="flex items-center gap-2 text-sm">
+                          <Checkbox checked={sel.has(l.id)} onCheckedChange={(v) => toggle([l.id], v === true)} />
+                          {t && pack.labels.length <= 64 && <PackThumb template={t} label={l} maxW={80} maxH={36} />}
+                          {l.name}
+                        </label>
+                      </li>;
+                    })}
+                  </ul>
+                </div>
+              ))}
+            </div>
+          </ScrollArea>
+        </>}
         <DialogFooter>
-          <Button variant="ghost" onClick={() => setSel(new Set(sel.size ? [] : pack.labels.map((l) => l.id)))}>
+          {pack.labels.length > 0 && <Button variant="ghost" onClick={() => setSel(new Set(sel.size ? [] : pack.labels.map((l) => l.id)))}>
             {sel.size ? "Select none" : "Select all"}
-          </Button>
-          <Button onClick={() => onInstall([...sel])} disabled={!sel.size}>
-            <IconUpload /> Install {plural(sel.size, "label")}
+          </Button>}
+          <Button onClick={() => onInstall(sel.size === pack.labels.length ? null : [...sel])}
+            disabled={(!sel.size && !!pack.labels.length) || pack.warnings.some((w) => w.startsWith("Error:"))}>
+            <IconUpload /> Install and enable{pack.labels.length > 0 && " · " + plural(sel.size, "label")}
           </Button>
         </DialogFooter>
       </DialogContent>

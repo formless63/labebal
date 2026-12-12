@@ -23,6 +23,8 @@ async function runDueWork() {
   const [{ syncDueSources }, { processDueDeliveries }] = await Promise.all([import("./sources"), import("./webhooks")]);
   await processDueDeliveries().catch((e) => console.error("webhook retries", e));
   await syncDueSources().catch((e) => console.error("scheduled syncs", e));
+  const { evaluateRules } = await import("./automation");
+  await evaluateRules().catch(() => console.error("Automation evaluation failed."));
 }
 
 let running: Promise<void> | undefined;

@@ -9,11 +9,15 @@
  * or ribbon) stops the run with that message; cancelling also clears what the
  * printer still holds (~JA).
  */
-import { ChunkedPrinter, canvasToZpl, countLabels, type PrintJob, type PrintRunOptions, type RunControl } from "@labebal/core";
+import { ChunkedPrinter, canvasToZpl, countLabels, type PrintJob, type PrintPage, type PrintRunOptions, type RunControl } from "@labebal/core";
 import { apiRoot } from "../../lib/base";
-import { fetchNetStatus, netModel, type NetPrinter, type NetPrinterStatus } from "./api";
+import { fetchNetStatus, netModel, type NetPrinter, type NetPrinterStatus } from "./transport";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+interface NetworkOptions extends PrintRunOptions {
+  relay?: (zpl: string) => Promise<void>;
+}
 
 export class NetworkZplPrinter extends ChunkedPrinter {
   constructor(
@@ -74,7 +78,13 @@ export class NetworkZplPrinter extends ChunkedPrinter {
     await fetch(`${apiRoot()}/netprinters/${encodeURIComponent(this.np.id)}/cancel`, { method: "POST" }).catch(() => {});
   }
 
-  protected async printChunk(chunk: PrintJob[], opts: PrintRunOptions, report: (n: number) => void, control: RunControl, setCurrent: (name: string) => void) {
+  /** One authorized station tap permits exactly one relay request. */
+  printStation(page: PrintPage, opts: PrintRunOptions, relay: NonNullable<NetworkOptions["relay"]>) {
+    const options: NetworkOptions = { ...opts, chunkSize: page.qty, relay };
+    return this.print([page], options);
+  }
+
+  protected async printChunk(chunk: PrintJob[], opts: NetworkOptions, report: (n: number) => void, control: RunControl, setCurrent: (name: string) => void) {
     const dpmm = this.np.dpi / 25.4;
     const parts: string[] = [];
     for (const job of chunk) {
@@ -86,14 +96,9 @@ export class NetworkZplPrinter extends ChunkedPrinter {
     }
     if (control.cancelled) return;
     control.sentInChunk = countLabels(chunk);
-    const res = await fetch(`${apiRoot()}/netprinters/${encodeURIComponent(this.np.id)}/print`, { method: "POST", headers: { "content-type": "text/plain" }, body: parts.join("\n") });
-    if (!res.ok) {
-      let msg = `${res.status}`;
-      try {
-        msg = ((await res.json()) as { error?: string }).error ?? msg;
-      } catch {}
-      throw new Error(msg);
-    }
+    const zpl = parts.join("\n");
+    if (opts.relay) await opts.relay(zpl);
+    else await this.send(zpl);
     // Wait until the printer has printed everything it holds (or reports a problem).
     const n = countLabels(chunk);
     const deadline = Date.now() + 20_000 + n * 8_000;
@@ -114,5 +119,16 @@ export class NetworkZplPrinter extends ChunkedPrinter {
       }
     }
     throw new Error("Printer confirmation timed out. Check the last legible label.");
+  }
+
+  private async send(zpl: string) {
+    const res = await fetch(`${apiRoot()}/netprinters/${encodeURIComponent(this.np.id)}/print`, { method: "POST", headers: { "content-type": "text/plain" }, body: zpl });
+    if (!res.ok) {
+      let msg = `${res.status}`;
+      try {
+        msg = ((await res.json()) as { error?: string }).error ?? msg;
+      } catch {}
+      throw new Error(msg);
+    }
   }
 }

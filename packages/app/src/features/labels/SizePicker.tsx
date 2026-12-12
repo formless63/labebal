@@ -5,7 +5,7 @@
  * M2, printed turned). "Add custom size…" opens a small form.
  */
 import { useState } from "react";
-import { findPrinter, printerFor, tapeWidthMm, type LabelSize } from "@labebal/core";
+import { findPrinter, sizeFits, sizesFor, tapeWidthMm, type LabelSize } from "@labebal/core";
 import { Button } from "../../components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../../components/ui/dialog";
 import { Input } from "../../components/ui/input";
@@ -71,7 +71,7 @@ export function SizePicker() {
 }
 
 /** Form for a size that isn't in the list (another supplier's roll). */
-function CustomSizeDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (v: boolean) => void }) {
+export function CustomSizeDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (v: boolean) => void }) {
   const { settings, printer } = usePrintContext();
   const set = useLabelStore((s) => s.setSettings);
   const [w, setW] = useState("40");
@@ -81,11 +81,11 @@ function CustomSizeDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
   const width = Number(w), height = Number(h);
   const valid = width >= 5 && width <= 300 && height >= 5 && height <= 300;
   const draft: LabelSize = { id: "draft", printer: printer.model, name: "", widthMm: width, heightMm: height, feed };
-  const tooWide = valid && tapeWidthMm(draft) > printerFor(printer.model).maxTapeMm;
+  const incompatible = valid && !sizeFits(draft, printer);
   const custom = settings.customSizes ?? [];
 
   function save() {
-    if (!valid) return;
+    if (!valid || incompatible) return;
     const fmt = (n: number) => String(Math.round(n * 10) / 10);
     const size: LabelSize = {
       id: `custom-${fmt(width)}x${fmt(height)}-${feed}`.replaceAll(".", "_"),
@@ -135,8 +135,8 @@ function CustomSizeDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
             </SelectContent>
           </Select>
           {valid && (
-            <p className={tooWide ? "text-xs text-destructive" : "text-xs text-muted-foreground"}>
-              The roll is {tapeWidthMm(draft)} mm wide{tooWide ? `, wider than the ${printer.name} takes (${printer.maxTapeMm} mm).` : "."}
+            <p className={incompatible ? "text-xs text-destructive" : "text-xs text-muted-foreground"}>
+              The roll is {tapeWidthMm(draft)} mm wide{incompatible ? `. Check width and length for ${printer.name}.` : "."}
             </p>
           )}
         </div>
@@ -152,7 +152,7 @@ function CustomSizeDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
                   <Button
                     size="sm"
                     variant="ghost"
-                    onClick={() => set({ customSizes: custom.filter((x) => x.id !== z.id), ...(settings.sizeId === z.id ? { sizeId: printer.model === "N1" ? "n1-14x30" : "m2-30x15" } : {}) })}
+                    onClick={() => set({ customSizes: custom.filter((x) => x.id !== z.id), ...(settings.sizeId === z.id ? { sizeId: sizesFor(printer.model).find((s) => !s.custom)?.id ?? "" } : {}) })}
                   >
                     Remove
                   </Button>
@@ -165,7 +165,7 @@ function CustomSizeDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
           <Button variant="outline" onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
-          <Button onClick={save} disabled={!valid || tooWide}>
+          <Button onClick={save} disabled={!valid || incompatible}>
             Add and use
           </Button>
         </DialogFooter>

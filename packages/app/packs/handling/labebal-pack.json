@@ -1,0 +1,10 @@
+{
+  "id": "handling",
+  "name": "Handling labels",
+  "version": "1.0.0",
+  "description": "Three packing bench tiles for fragile items, orientation and moisture. Uses built-in icons. Customize with the companion Handling marks icon pack.",
+  "license": "MIT",
+  "folder": "Handling",
+  "templates": ["templates/handling.json"],
+  "labels": ["labels/handling.csv"]
+}

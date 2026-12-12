@@ -1,6 +1,6 @@
 "use client";
 import { useLayoutEffect, useRef } from "react";
-import { labelInvert, preloadAssets, renderLabel, type Label, type Template } from "@labebal/core";
+import { labelPixels, type PrinterProfile, labelInvert, preloadAssets, renderLabel, type Label, type Template } from "@labebal/core";
 import { cn } from "../../lib/utils";
 import { useFontsReady } from "../labels/printer";
 import { bandBox, crispScale, paintDots, useDevicePixelRatio, usesPixelated } from "../labels/dots";
@@ -15,6 +15,7 @@ export function TemplateThumb({
   label,
   sizeId = "design",
   printer = "M2_H",
+  device,
   marginMm = 0.5,
   scale,
   maxW,
@@ -26,6 +27,7 @@ export function TemplateThumb({
   label?: Pick<Label, "values" | "overrides" | "invert">;
   sizeId?: string;
   printer?: string;
+  device?: PrinterProfile;
   marginMm?: number;
   /** Screen px per mm (or fit into maxW × maxH). */
   scale?: number;
@@ -38,6 +40,13 @@ export function TemplateThumb({
   const fontsReady = useFontsReady();
   const dpr = useDevicePixelRatio();
   const view = makeView(template, sizeId, printer, marginMm);
+  if (device && !view.isDesign) {
+    const px = labelPixels(view.size, device);
+    Object.assign(view, px, {
+      bandX: (view.size.widthMm - px.w / px.dpmm) / 2,
+      bandY: (view.size.heightMm - px.h / px.dpmm) / 2,
+    });
+  }
   const invert = labelInvert(template, label ?? {});
   const fitted = scale === undefined;
   // Whole device pixels per dot where possible; a fitted thumb may shrink more for it.

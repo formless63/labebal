@@ -41,6 +41,24 @@ access by default. For other devices, use an authenticated HTTPS reverse proxy
 and configure roles as described in
 [deploying](https://formless63.github.io/labebal/deploy).
 
+## Set up your workspace
+
+Open **Settings → Getting started** to browse templates, pair a printer,
+check the roll and print a calibration pattern. See the [first print
+guide](docs/guide/start.md) and [portable profiles](docs/guide/print.md).
+
+- [Touchscreen stations](docs/guide/stations.md) use server-managed boards.
+  One tap sends a tile's quantity. Use a network printer for startup without
+  pairing. Dedicated screens require a live server connection.
+- [Design and edit labels](docs/guide/design.md) with gallery filters and a
+  spreadsheet-style grid. Try [community templates and icons](docs/guide/community.md)
+  in Settings → Packs.
+- [Automation](docs/guide/automation.md) routes manual, timed, dataset-change
+  and restock jobs in order. Jobs require review by default. Unattended
+  dispatch needs explicit administrator opt-in and a network printer.
+- [Recovery](docs/guide/recovery.md) covers local backups and operator-managed,
+  encrypted off-host copies with periodic restore checks.
+
 ## Embed it
 
 ```sh
@@ -75,6 +93,7 @@ Works in any React 18.3 / 19 app with a Postgres database: [embedding guide](htt
 | Printer | Connects by |
 | --- | --- |
 | Niimbot N1 / B18, M2 | Bluetooth or USB, from the browser |
+| Niimbot B1, D110 | Browser Bluetooth or USB driver, physical hardware unverified |
 | Brother P-touch PT-D610BT | Its Bluetooth serial port, from the browser |
 | Zebra and other ZPL printers | The network, through the server |
 

@@ -48,8 +48,11 @@ export default defineConfig({
         items: [
           { text: "Get started", link: "/guide/start" },
           { text: "Print labels", link: "/guide/print" },
+          { text: "One-tap stations", link: "/guide/stations" },
           { text: "Design labels", link: "/guide/design" },
           { text: "Labels from data", link: "/guide/data" },
+          { text: "Automation", link: "/guide/automation" },
+          { text: "Community packs", link: "/guide/community" },
           { text: "Template text", link: "/templates" },
           { text: "Packs", link: "/packs" },
         ],
@@ -58,6 +61,7 @@ export default defineConfig({
         text: "Run it",
         items: [
           { text: "Deploy", link: "/deploy" },
+          { text: "Recovery", link: "/guide/recovery" },
           { text: "Niimbot N1 notes", link: "/printers/N1-NOTES" },
           { text: "Niimbot M2 notes", link: "/printers/M2-NOTES" },
         ],

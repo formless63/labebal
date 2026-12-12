@@ -17,7 +17,7 @@ import { makeCanvas, maskOf, paintMask } from "./paint";
 import { resolveLabel } from "./rules";
 import { labelContext } from "./tokens";
 import { inlineIconIds } from "./richtext";
-import { assetUrl } from "./fonts";
+import { assetRequest, assetUrl } from "./fonts";
 import { resolveTemplate } from "./parts";
 import {
   BOUND_PROPS,
@@ -59,6 +59,19 @@ const iconKey = (name: string, filled: boolean) => `${name}\u0000${filled ? 1 : 
 
 /** When a load failed (ill-formed ids are not in here: they stay failed). */
 const iconFailed = new Map<string, number>();
+let generation = 0;
+
+/** Discard decoded artwork and ensure older downloads cannot repopulate it. */
+export function clearArtwork() {
+  generation++;
+  for (const item of images.values()) if (item !== "error") URL.revokeObjectURL(item.img.src);
+  images.clear();
+  imageLoads.clear();
+  icons.clear();
+  iconLoads.clear();
+  iconFailed.clear();
+  masks.clear();
+}
 
 /** Status of an icon in the cache ("none": no icon source, or not a well-formed id). */
 export const iconStatus = (name: string, filled = false): "loaded" | "error" | "loading" | "missing" | "none" => {
@@ -114,9 +127,10 @@ async function loadImage(src: string) {
   if (images.has(src)) return;
   let p = imageLoads.get(src);
   if (!p) {
+    const started = generation;
     p = (async () => {
       try {
-        const res = await fetch(assetUrl(src));
+        const res = await fetch(assetUrl(src), assetRequest());
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         let blob = await res.blob();
         let size: { w: number; h: number } | null = null;
@@ -128,12 +142,13 @@ async function loadImage(src: string) {
         const img = new Image();
         img.src = URL.createObjectURL(blob);
         await img.decode();
+        if (started !== generation) return URL.revokeObjectURL(img.src);
         images.set(src, { img, w: size?.w || img.naturalWidth || 100, h: size?.h || img.naturalHeight || 100 });
       } catch (e) {
         console.warn(`image ${src.slice(0, 80)} failed to load`, e);
-        images.set(src, "error");
+        if (started === generation) images.set(src, "error");
       } finally {
-        imageLoads.delete(src);
+        if (started === generation) imageLoads.delete(src);
       }
     })();
     imageLoads.set(src, p);
@@ -168,14 +183,16 @@ async function loadIcon(name: string, filled: boolean) {
   if (!parseIconId(name)) return void icons.set(key, "error");
   let p = iconLoads.get(key);
   if (!p) {
+    const started = generation;
     p = src(name, filled)
-      .then((svg) => void icons.set(key, parseIconSvg(svg)))
+      .then((svg) => { if (started === generation) icons.set(key, parseIconSvg(svg)); })
       .catch((e) => {
+        if (started !== generation) return;
         console.warn(`icon ${name} failed to load`, e);
         icons.set(key, "error");
         iconFailed.set(key, Date.now());
       })
-      .finally(() => iconLoads.delete(key));
+      .finally(() => { if (started === generation) iconLoads.delete(key); });
     iconLoads.set(key, p);
   }
   await p;

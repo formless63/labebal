@@ -331,6 +331,7 @@ export function rollFromRfid(info: CombinedRfidInfo | undefined | null): RollInf
     used: tag.usedPaper,
     type: tag.consumablesType,
     totalDots: paper?.valid ? paper.totalHeightPixel : undefined,
+    widthMm: paper?.valid ? paper.paperWidth : undefined,
     gapDots: paper?.valid ? paper.gapHeightPixel : undefined,
     ribbon: rib?.tagPresent ? { barcode: rib.barCode, serial: rib.serialNumber || undefined, total: rib.allPaper, used: rib.usedPaper } : null,
   };

@@ -6,20 +6,8 @@
  */
 import { cn } from "../../lib/utils";
 
-/** Tags that are bookkeeping, not words a person typed. */
-const INTERNAL = /^(folder|dataset|pack|reprint|source|run|seed):/;
-
-export const userTags = (tags: readonly string[] | undefined) => (tags ?? []).filter((t) => !INTERNAL.test(t));
-
-/** "Freezer, outdoor ,, garage" -> ["freezer", "outdoor", "garage"] (lower case, unique, max 20). */
-export function parseTags(input: string): string[] {
-  const out: string[] = [];
-  for (const raw of input.split(/[,\n]/)) {
-    const t = raw.trim().toLowerCase().replace(/\s+/g, " ").slice(0, 40);
-    if (t && !INTERNAL.test(t) && !out.includes(t)) out.push(t);
-  }
-  return out.slice(0, 20);
-}
+import { userTags } from "./metadata";
+export { parseTags, userTags } from "./metadata";
 
 export function TagChips({ tags, className, onPick }: { tags: readonly string[] | undefined; className?: string; onPick?: (tag: string) => void }) {
   const list = userTags(tags);

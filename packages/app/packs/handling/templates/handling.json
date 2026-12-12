@@ -1,0 +1,29 @@
+{
+  "id": "t-handling",
+  "name": "Handling instruction",
+  "schema": 2,
+  "design": { "w": 40, "h": 20 },
+  "scaleText": true,
+  "tags": ["handling", "shipping", "packing"],
+  "fields": [
+    { "key": "title", "label": "Instruction", "type": "text", "default": "FRAGILE" },
+    { "key": "icon", "label": "Icon ID", "type": "text", "default": "glass" }
+  ],
+  "root": {
+    "id": "root", "type": "frame", "name": "Handling", "layout": "row",
+    "w": { "kind": "fill" }, "h": { "kind": "fill" },
+    "padding": [1, 1, 1, 1], "gap": 1, "align": "center",
+    "children": [
+      {
+        "id": "mark", "type": "icon", "name": "Mark", "icon": "{{icon}}", "color": "black",
+        "w": { "kind": "fill", "weight": 1 }, "h": { "kind": "fill" }
+      },
+      {
+        "id": "instruction", "type": "text", "name": "Instruction", "text": "{{title}}",
+        "font": "Atkinson Hyperlegible Next", "weight": 800, "sizePt": 20, "fit": "shrink",
+        "align": "center", "valign": "middle", "color": "black",
+        "w": { "kind": "fill", "weight": 2 }, "h": { "kind": "fill" }
+      }
+    ]
+  }
+}

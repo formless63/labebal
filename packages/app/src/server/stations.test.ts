@@ -1,0 +1,113 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import type { PGlite } from "@electric-sql/pglite";
+import { bitsToZpl } from "@labebal/core";
+import { eq } from "drizzle-orm";
+import { expect, it, vi } from "vitest";
+import { createLabebalServer, type HostUser } from "../server";
+import { getDb } from "../db";
+import { labels, netPrinters, stationReceipts } from "../db/schema";
+import type { Station, StationView } from "../features/kiosk/model";
+import * as network from "./netprinters";
+
+// Physical dispatch is irreversible. Exercise the HTTP boundary and the ledger
+// on a fresh database, with the TCP transport replaced by a call counter.
+it("guards station access, refuses stale taps and dispatches each event at most once", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "stations-"));
+  const user: HostUser = { id: "operator", role: "admin" };
+  const server = createLabebalServer({ user: () => user, env: { DATABASE_URL: "", LABEBAL_DATA_DIR: path.join(dir, "db") } });
+  const call = (url: string, init?: RequestInit) => server.handler(new Request("http://host.test/api/" + url, init));
+  const write = (url: string, body: unknown, method = "POST") =>
+    call(url, { method, body: JSON.stringify(body), headers: { "content-type": "application/json" } });
+  const send = vi.spyOn(network, "zplSend").mockResolvedValue();
+  try {
+    const db = await getDb();
+    const [label] = (await (await call("library")).json()).labels;
+    const tile = { labelId: label.id, sizeId: "sample", qty: 1 };
+    const board = { id: "b", name: "Sample", tiles: [tile] };
+    expect((await write("boards", board)).status).toBe(201);
+    const input = { name: "Station", boardId: board.id, printerId: "local", enabled: true, columns: 3 };
+    const created: Station = await (await write("stations", input)).json();
+    const url = "stations/" + created.id;
+    const view = async (): Promise<StationView> => (await call(url)).json();
+    const tap = (version: string, eventId: string) => write(url + "/tap", { eventId, version, index: 0 });
+    const finish = (eventId: string, status: string) => write(url + "/finish", { eventId, status, printed: status === "sent" ? 1 : 0 });
+    const first = crypto.randomUUID();
+    user.role = "viewer";
+    expect((await call(url)).status).toBe(403);
+    expect((await tap("stale", first)).status).toBe(403);
+    expect((await finish(first, "failed")).status).toBe(403);
+    user.role = "printer";
+    expect((await call("stations")).status).toBe(403);
+    expect((await write("stations", input)).status).toBe(403);
+    expect((await write(url, created, "PUT")).status).toBe(403);
+    const original = await view();
+    expect(original.library.labels.map((l) => l.id)).toEqual([label.id]);
+    const poll = () => call(url, { headers: { "if-none-match": `"${original.version}"` } });
+    expect((await poll()).status).toBe(304);
+    user.id = "other";
+    expect((await poll()).status).toBe(200);
+    expect((await tap(original.version, first)).status).toBe(409);
+    user.id = "operator";
+    await db.update(labels).set({ name: "changed" }).where(eq(labels.id, label.id));
+    expect((await tap(original.version, first)).status).toBe(409);
+    const current = await view();
+    const claims = await Promise.all([tap(current.version, first), tap(current.version, first)]);
+    expect(claims.map((r) => r.status).sort()).toEqual([200, 409]);
+    expect((await view()).station.busy).toBe(true);
+    expect((await tap(current.version, crypto.randomUUID())).status).toBe(409);
+    user.id = "other";
+    expect((await finish(first, "sent")).status).toBe(409);
+    user.id = "operator";
+    expect((await finish(first, "uncertain")).status).toBe(200);
+    expect((await finish(first, "failed")).status).toBe(409);
+    user.role = "admin";
+    const uncertain = (await view()).station;
+    expect(uncertain.uncertain).toBe(true);
+    expect((await call(url, { method: "DELETE" })).status).toBe(409);
+    expect((await write(url, { ...input, revision: created.revision, resolve: true }, "PUT")).status).toBe(409);
+    const resolved = await write(url, { ...input, revision: uncertain.revision, resolve: true, enabled: false }, "PUT");
+    expect(resolved.status).toBe(200);
+    expect((await poll()).status).toBe(423);
+    expect((await tap(current.version, first)).status).toBe(423);
+    const np = await network.saveNetPrinter("np", { name: "Sample", host: "printer.test", port: 9100, dpi: 203, headDots: 832, thermal: "both" }, "");
+    expect((await write(url, { ...await resolved.json(), enabled: true, printerId: np.id, refresh: true }, "PUT")).status).toBe(200);
+    const net = await view();
+    expect(net.station.refresh).toBe(1);
+    expect((await tap(net.version, first)).status).toBe(409);
+    const second = crypto.randomUUID();
+    const raster = (qty: number) => bitsToZpl({ width: 8, height: 1, bytesPerRow: 1, data: new Uint8Array([180]) }, { qty });
+    const dispatch = (version: string, eventId: string, body = raster(1)) => call(url + "/send", {
+      method: "POST", headers: { "x-station-event": eventId, "x-station-version": version }, body,
+    });
+    expect((await tap(net.version, second)).status).toBe(200);
+    await db.update(netPrinters).set({ port: 9101 }).where(eq(netPrinters.id, np.id));
+    expect((await dispatch(net.version, second)).status).toBe(409);
+    expect(send).not.toHaveBeenCalled();
+    expect((await finish(second, "failed")).status).toBe(200);
+    const fresh = await view();
+    const archive = await (await call("backup")).arrayBuffer();
+    const restore = () => call("backup/restore?mode=replace&confirm=replace", { method: "POST", body: archive });
+    const third = crypto.randomUUID();
+    expect((await tap(fresh.version, third)).status).toBe(200);
+    expect((await dispatch(fresh.version, third, raster(2))).status).toBe(400);
+    expect((await dispatch(fresh.version, third, raster(1) + raster(1))).status).toBe(400);
+    expect((await dispatch(fresh.version, third)).status).toBe(200);
+    expect((await dispatch(fresh.version, third)).status).toBe(409);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect((await restore()).status).toBe(400);
+    await db.update(stationReceipts).set({ claimedAt: new Date(0) }).where(eq(stationReceipts.eventId, third));
+    expect((await finish(third, "sent")).status).toBe(409);
+    const lost = (await view()).station;
+    expect(lost.uncertain).toBe(true);
+    expect((await write(url, { ...input, revision: lost.revision, printerId: np.id, resolve: true }, "PUT")).status).toBe(200);
+    expect((await restore()).status).toBe(200);
+    expect((await tap((await view()).version, third)).status).toBe(409);
+  } finally {
+    send.mockRestore();
+    const db = await getDb() as unknown as { $client: PGlite };
+    await db.$client.close();
+    rmSync(dir, { recursive: true });
+  }
+}, 60_000);

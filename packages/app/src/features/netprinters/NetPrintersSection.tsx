@@ -166,7 +166,7 @@ function AddNetPrinter() {
           <UiLabel htmlFor="np-host" className="text-xs text-muted-foreground">
             IP address or host name
           </UiLabel>
-          <Input id="np-host" className="w-48" placeholder="192.168.1.50" value={host} onChange={(e) => setHost(e.target.value)} />
+          <Input id="np-host" className="w-48" placeholder="192.0.2.50" value={host} onChange={(e) => setHost(e.target.value)} />
         </div>
         <div className="space-y-1.5">
           <UiLabel htmlFor="np-port" className="text-xs text-muted-foreground">

@@ -103,6 +103,12 @@ export function restoreBuiltinFont(family: string) {
  */
 const faces = new Map<string, { url: string; face: FontFace }>();
 
+// Dedicated live screens must not read or populate the browser's HTTP
+// cache for uploaded content. Normal workspaces keep their offline policy.
+let transient = false;
+export const setTransientAssets = (enabled: boolean) => { transient = enabled; };
+export const assetRequest = (): RequestInit | undefined => transient ? { cache: "no-store", redirect: "error" } : undefined;
+
 let fontBase = "";
 /**
  * Where the built-in fonts are served (their `url` is "/fonts/<file>"): the
@@ -142,8 +148,13 @@ export async function loadFonts(families?: string[]) {
       const mine = faces.get(f.family);
       if (mine?.url === f.url) return;
       if (!mine && [...document.fonts].some((ff) => ff.family.replace(/"/g, "") === f.family && ff.status === "loaded")) return;
-      const face = new FontFace(f.family, `url(${fontUrl(f.url)})`, { weight: "100 900" });
       try {
+        const url = fontUrl(f.url);
+        const source = transient ? await fetch(url, assetRequest()).then((r) => {
+          if (!r.ok) throw new Error("Font unavailable");
+          return r.arrayBuffer();
+        }) : `url(${url})`;
+        const face = new FontFace(f.family, source, { weight: "100 900" });
         await face.load();
         // A replaced font (same family, other file): drop the old face first.
         if (mine) document.fonts.delete(mine.face);
