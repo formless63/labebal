@@ -6,6 +6,11 @@
 **/.env*
 **/*.env
 **/*.env.*
+**/labebal-backups
+**/labebal.zip
+**/labebal-backup-*.zip
+**/labebal-data-*.tgz.part
+**/*.tgz
 **/private
 **/.state
 .git

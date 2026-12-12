@@ -1,0 +1,6 @@
+# Build from a checkout with docker compose -f compose.yaml -f compose.build.yaml up -d --wait
+services:
+  labebal:
+    image: labebal:local
+    build: .
+    pull_policy: build

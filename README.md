@@ -32,8 +32,14 @@
 
 ## Run it
 
+For a new install, save [compose.yaml](https://raw.githubusercontent.com/formless63/labebal/main/compose.yaml) in an empty directory
+and run these commands there. Docker Compose pulls the published image.
+If you already have a library, [reuse its existing volume](https://formless63.github.io/labebal/deploy#reuse-an-existing-library)
+before starting.
+
 ```sh
-docker run -d --name labebal -p 127.0.0.1:3000:3000 -v labebal-data:/data --restart unless-stopped ghcr.io/formless63/labebal:latest
+docker compose pull
+docker compose up -d --wait
 ```
 
 Open http://localhost:3000. The example is local only. Everyone has admin

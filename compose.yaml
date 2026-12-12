@@ -1,11 +1,10 @@
-# labebal: one container, data in a named volume.
-#   docker compose up -d --build      -> http://localhost:3000
-# Web Bluetooth needs HTTPS (or localhost): publish it through Pangolin / a reverse proxy.
+# Run this file alone with docker compose up -d --wait.
+# For a source checkout add -f compose.yaml -f compose.build.yaml.
+# Keep the project name stable so upgrades reuse the same data volume.
 name: labebal
 services:
   labebal:
-    build: .
-    image: labebal:latest
+    image: ghcr.io/formless63/labebal:latest
     restart: unless-stopped
     ports:
       - "127.0.0.1:3000:3000"

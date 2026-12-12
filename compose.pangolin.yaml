@@ -1,10 +1,10 @@
 # Override for a host behind Pangolin: fixed container name, joined to
 # the external `pangolin` network, no host port (Pangolin reaches labebal:3000).
 #
-#   docker compose -f compose.yaml -f compose.pangolin.yaml up -d --build
+#   docker compose -f compose.yaml -f compose.pangolin.yaml up -d --wait
 #
 # or put COMPOSE_FILE=compose.yaml:compose.pangolin.yaml in .env next to this file
-# and just run `docker compose up -d --build`.
+# and just run `docker compose up -d --wait`.
 services:
   labebal:
     container_name: labebal

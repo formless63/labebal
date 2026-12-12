@@ -26,7 +26,14 @@ dist-ssr
 .data
 next-env.d.ts
 *.tsbuildinfo
+.env
+.env.*
 labebal.env
+labebal.env.*
+labebal-backups/
+labebal.zip
+labebal-backup-*.zip
+labebal-data-*.tgz.part
 *.tgz
 docs/reference/
 docs/public/openapi.json

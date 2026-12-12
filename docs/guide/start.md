@@ -6,25 +6,18 @@ the server sends the job, so a phone or tablet can print too.
 
 ## Run it
 
+For a new install, save [compose.yaml](https://raw.githubusercontent.com/formless63/labebal/main/compose.yaml) in an empty directory
+and run these commands there. Docker Compose pulls the published image.
+If you already have a library, [reuse its existing volume](/deploy#reuse-an-existing-library)
+before starting.
+
 ```sh
-docker run -d --name labebal -p 127.0.0.1:3000:3000 -v labebal-data:/data --restart unless-stopped ghcr.io/formless63/labebal:latest
+docker compose pull
+docker compose up -d --wait
 ```
 
 Open <http://localhost:3000>. A new labebal opens on the Label Muncher, so you
 have something to print straight away.
-
-Prefer compose? Save this as `compose.yaml` and run `docker compose up -d`:
-
-```yaml
-services:
-  labebal:
-    image: ghcr.io/formless63/labebal:latest
-    restart: unless-stopped
-    ports: ["127.0.0.1:3000:3000"]
-    volumes: ["labebal-data:/data"]
-volumes:
-  labebal-data:
-```
 
 ::: warning Other devices need HTTPS
 Browsers only allow Bluetooth and USB on `localhost` or HTTPS pages. To print

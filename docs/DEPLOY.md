@@ -6,32 +6,87 @@ over Web Bluetooth / Web Serial; the server only talks to network (ZPL) printers
 
 ## Run it
 
-```sh
-docker run -d --name labebal -p 127.0.0.1:3000:3000 -v labebal-data:/data --restart unless-stopped ghcr.io/formless63/labebal:latest
-# -> http://localhost:3000 (Bluetooth works on localhost)
-```
-
-The example binds only to loopback. Everyone who reaches the unconfigured app
-has administrator privileges, including archive download. For a shared install,
-remove the port mapping, use an authenticated reverse proxy on a private Docker
-network and configure roles below.
-
-Images are built for amd64 and arm64. `latest` follows the `main` branch; pin a
-release with a version tag such as `0.1.0`.
-
-Or build it yourself from a checkout:
+For a new installation, save [compose.yaml](https://raw.githubusercontent.com/formless63/labebal/main/compose.yaml)
+in an empty directory. This one file runs the published image on amd64 or
+arm64. For an upgrade, [check the existing volume](#reuse-an-existing-library)
+first. Run the following commands from the directory containing the file.
 
 ```sh
-docker compose up -d --build
+docker compose pull
+docker compose up -d --wait
+docker compose ps
+curl -i http://127.0.0.1:3000/api/ready
 ```
 
-On first start the server runs the Drizzle migrations and sets up the
-built-in packs (the first request to `/api/ready` triggers it). Check:
+Open <http://localhost:3000>. The readiness check initializes the database,
+runs migrations and prepares built-in packs. It returns HTTP 204 when ready.
+The image tag `latest` tracks the main branch. To pin a release, replace
+`latest` in the image reference with a published version number without the
+leading `v`.
+
+The default port is bound to loopback. Anyone who reaches the unconfigured
+app has administrator privileges, including archive download. For shared use,
+remove the host port, configure roles and put an authenticated HTTPS reverse
+proxy on the private Docker network. See [Behind Pangolin](#behind-pangolin).
+
+### Reuse an existing library
+
+The default Compose project is `labebal`. Its volume key `labebal-data`
+creates the Docker volume `labebal_labebal-data` at `/data`. The build and
+Pangolin overrides keep this mapping. Keep using the same project name and
+files for every command. For a previous custom project, use
+`docker compose -p PROJECT` throughout or set `COMPOSE_PROJECT_NAME` in
+`.env`. A new project name creates separate storage.
+
+Before switching, [back up](#backups) the old installation. Inspect the
+existing container, using its name or ID in place of `labebal` if necessary.
 
 ```sh
-curl -i http://localhost:3000/api/ready   # HTTP 204 after database initialization
-docker inspect --format '{{.State.Health.Status}}' labebal
+docker inspect --format '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Type}} {{.Name}} {{.Source}}{{end}}{{end}}' labebal
 ```
+
+For an earlier `docker run` installation, the volume may be named
+`labebal-data` without a project prefix. Verify the exact name with
+`docker volume inspect labebal-data`. Replace the top-level `volumes`
+section at the bottom of your copy of `compose.yaml` with the following,
+using the name you verified. An external volume must already exist, so a
+typo stops startup. For a bind mount, keep its original host directory
+mapped to `/data` instead.
+
+```yaml
+volumes:
+  labebal-data:
+    external: true
+    name: labebal-data
+```
+
+Check that the resolved volume name matches the original. With `jq` installed,
+you can display just that name without showing the service environment.
+
+```sh
+docker compose config --format json | jq -er '.volumes["labebal-data"].name'
+```
+
+Disable automatic restarts on the old standalone container with
+`docker update --restart=no labebal`, then run `docker stop labebal`.
+If the new deployment requires the same container name, rename the stopped
+container with `docker rename labebal labebal-old`. Only one process can open
+an embedded database. Start Compose and verify the library before retiring
+the old container. Avoid `docker compose down -v`, which deletes managed volumes.
+
+### Build from source
+
+From a checkout, use the explicit build override. It builds `labebal:local`
+from the Dockerfile and leaves the published image tag alone.
+
+```sh
+docker compose -f compose.yaml -f compose.build.yaml up -d --wait
+```
+
+Use a separate project name and a free loopback port for a development
+instance alongside an existing install.
+
+### Configuration
 
 | Variable | Default | |
 | --- | --- | --- |
@@ -49,8 +104,25 @@ behind a TLS reverse proxy.
 
 ### Behind Pangolin
 
+Place [compose.pangolin.yaml](https://raw.githubusercontent.com/formless63/labebal/main/compose.pangolin.yaml)
+beside the base file. Use a current Docker Compose plugin that supports
+`!reset` and an existing external `pangolin` network. The override removes
+the host port and sets the container name to `labebal`. Set
+`COMPOSE_FILE=compose.yaml:compose.pangolin.yaml` in `.env` on Linux to
+apply it to all commands, or specify both files each time.
+
+```sh
+docker compose -f compose.yaml -f compose.pangolin.yaml pull
+docker compose -f compose.yaml -f compose.pangolin.yaml up -d --wait
+docker compose -f compose.yaml -f compose.pangolin.yaml ps
+```
+
+Use the container health status and the authenticated HTTPS address for
+checks. There is no loopback port with this override. For a source build,
+include `-f compose.build.yaml` between the two files and skip the pull.
+
 1. In Pangolin, add a resource (HTTP) for a hostname such as
-   `labels.example.com`, targeting the container on a private Docker network.
+   `labels.example.com`, targeting `labebal:3000` on the shared network.
 2. Pangolin terminates TLS, so the browser sees HTTPS and Bluetooth works.
 3. Leave the port unpublished (`ports:` removed) if Newt reaches the container
    on a shared network; then the only way in is through Pangolin.
@@ -252,31 +324,76 @@ Stored backups are listed in Settings > Backup (download / restore). Copy
 backup job): a backup on the same disk doesn't survive the disk.
 
 ```sh
-curl -o labebal.zip https://labels.example.com/api/backup          # through the proxy
-docker cp labebal:/data/backups ./labebal-backups                   # the scheduled ones
+(
+  set -eu
+  umask 077
+  mkdir -p .data/recovery
+  chmod 700 .data/recovery
+  dest=$(mktemp -d .data/recovery/scheduled.XXXXXXXX)
+  docker compose cp labebal:/data/backups/. "$dest/"
+  chmod -R go-rwx "$dest"
+  printf 'Copied to %s\n' "$dest"
+)
 ```
 
 ### Whole volume
 
-Everything lives in the `/data` volume (`labebal-data` in compose). PGlite is a
-single-process database: stop the container for a consistent copy.
+For the default embedded database, stop the server for a consistent copy.
+This Bash example reads the selected container's actual `/data` mount.
+For an old standalone container set `cid=labebal` instead of the Compose
+lookup. Run it from the deployment directory and protect the archive.
 
-```sh
-docker compose stop labebal
-docker run --rm -v labebal_labebal-data:/data -v "$PWD":/backup alpine \
-  tar czf /backup/labebal-data-$(date +%F).tgz -C /data .
-docker compose start labebal
+```bash
+(
+  set -euo pipefail
+  set -C
+  umask 077
+  cid=$(docker compose ps -q labebal)
+  test -n "$cid"
+  mount=$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Source}}{{end}}{{end}}' "$cid")
+  test -n "$mount"
+  mkdir -p .data/recovery
+  chmod 700 .data/recovery
+  file=".data/recovery/labebal-data-$(date -u +%Y%m%dT%H%M%SZ).tgz"
+  test ! -e "$file"
+  test ! -e "$file.part"
+  docker stop "$cid"
+  trap 'docker start "$cid" >/dev/null' EXIT
+  docker cp "$cid:/data/." - | gzip > "$file.part"
+  tar -tzf "$file.part" | grep -E '(^|/)pglite/PG_VERSION$'
+  mv -n "$file.part" "$file"
+  test ! -e "$file.part"
+)
 ```
 
-Restore: stop, `tar xzf` the archive back into an empty volume, start.
+The server restarts on exit. The script checks that the archive contains
+the database version file before renaming it. Copy the archive off the host
+securely and [rehearse recovery](guide/recovery.md).
+To restore, stop the service, extract the archive into an empty volume
+preserving ownership, point the service at that volume and verify the library.
+Keep the original volume until recovery is confirmed.
 
-With `DATABASE_URL` (real Postgres), the built-in backups work the same
-(set `LABEBAL_BACKUP_DIR` to a mounted volume); `pg_dump` works as usual too.
+With `DATABASE_URL`, back up Postgres separately with `pg_dump`. The
+built-in logical backups still work. Keep `LABEBAL_BACKUP_DIR` on mounted
+storage.
 
 ## Updating
 
+Back up before updating. For the published image, run the following using
+the same project and overrides as at installation. If you pinned a version,
+change the tag to the desired release first.
+
 ```sh
-git pull && docker compose up -d --build
+docker compose pull
+docker compose up -d --wait
+docker compose ps
+```
+
+For a source build, update the checkout and rebuild with the same override.
+
+```sh
+git pull --ff-only
+docker compose -f compose.yaml -f compose.build.yaml up -d --wait
 ```
 
 Migrations run automatically on start; seeds only add missing templates and
