@@ -50,10 +50,10 @@ export async function getLabelPage(id: string, baseUrl: string): Promise<LabelPa
     (async (): Promise<LabelPageData["source"]> => {
       const dsId = datasetOfLabel(label);
       if (!dsId) return undefined;
-      const [d] = await db.select().from(datasets).where(eq(datasets.id, dsId));
+      const [d] = await db.select({ id: datasets.id, name: datasets.name, columns: datasets.columns, link: datasets.link }).from(datasets).where(eq(datasets.id, dsId));
       if (!d?.link) return undefined;
       const rows = await db.select({ id: datasetRows.id, cells: datasetRows.cells }).from(datasetRows).where(eq(datasetRows.datasetId, dsId));
-      const row = rowForLabel(d.link, id, rows.map((r) => ({ id: r.id, values: r.cells })));
+      const row = rowForLabel(d.link, id, rows.map((r) => ({ id: r.id, values: r.cells })), d.id, l.origin);
       if (!row) return undefined;
       return {
         datasetId: d.id,

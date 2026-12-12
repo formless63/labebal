@@ -13,18 +13,39 @@ products, and turns each row into a label.
   schedule.
 - Push rows from another system with the [REST API](/rest).
 
-Choose a **key column** (such as a part number) and importing again updates the
-same rows instead of adding copies.
+Choose a **key column** such as a part number. Matching is exact, including
+case, punctuation and spaces. Each dataset has its own keys. To use the same
+labels as the public API, enable **Share this template’s API keys** on
+**Label design**.
+
+Use **Review import** or **Review sync** to see counts and sample changes.
+Resolve duplicate or blank keys before applying. A keyed sync keeps rows
+missing from the feed. Without a key, replacing every row always requires
+manual review. Empty, malformed and oversized feeds stop the sync.
+
+**Undo import / sync** restores the previous rows and columns until the next
+table edit. Saved labels are kept. Review their status before applying rows
+again. A schedule can reapply the feed, so turn it off while investigating.
 
 ## Turn rows into labels
 
 1. On **Label design**, pick a template and match its fields to your columns.
 2. On **Rules**, change the look by what is in the row: for example, when
    *Category* is *Nuts*, use the nut icon.
-3. On **Preview**, check the result for every row.
-4. Click **Create / update labels**, or **Add all to print queue**.
+3. On **Preview**, compare each row with its saved label. Expand changed
+   fields to see the previous and proposed values.
+4. Select rows or leave the selection empty for all rows. Choose **Create /
+   update labels**, **Add all to print queue**, or **Queue new & changed**.
 
-Labels stay linked to their rows, so a change in the data updates the label.
+The editor saves pending changes before these actions. If a save fails, use
+**Retry save**. Independent edits and older labels without a saved baseline
+require confirmation before replacement. A scheduled sync with automatic
+label updates stops on conflicts. Omitted labels stay in the library.
+
+Each queued row keeps its own values and quantity. Queue lot A, update the
+same row to lot B and queue it again, and both lots remain in the queue.
+Print warns when the saved label or design changes. It uses the current
+design with the queued values. Restore a missing design before printing.
 
 ## Let other systems ask for labels
 

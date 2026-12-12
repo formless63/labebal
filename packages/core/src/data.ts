@@ -33,8 +33,10 @@ export interface DatasetLink {
   keyColumn?: string;
   /** Column used as the label's name in lists (defaults to the key / first field). */
   nameColumn?: string;
-  /** Label ids are `${idPrefix}${slug(key)}`. Fixed when the link is created so ids never move. */
+  /** Prefix used to resolve labels created before exact keys. */
   idPrefix: string;
+  /** Explicitly address the same keys as the public API for this template. */
+  shareApiKeys?: boolean;
   rules: RuleSet;
 }
 
@@ -87,7 +89,9 @@ export function parseTable(text: string, opts: { delimiter?: string } = {}): Par
   const res = Papa.parse<string[]>(clean, { delimiter, skipEmptyLines: "greedy" });
   const warnings = res.errors.filter((e) => e.code !== "UndetectableDelimiter").map((e) => (e.row !== undefined ? `Row ${e.row + 1}: ${e.message}` : e.message));
   const [header = [], ...body] = res.data;
-  const width = Math.max(header.length, ...body.map((r) => r.length));
+  const width = body.reduce((n, cells) => Math.max(n, cells.length), header.length);
+  if (body.some((cells) => cells.length !== header.length)) warnings.push("Some rows have a different number of cells than the header.");
+  if (new Set(header.map((h) => h.trim())).size !== header.length) warnings.push("Duplicate column names.");
   const taken = new Set<string>();
   const columns: DataColumn[] = Array.from({ length: width }, (_, i) => {
     const name = (header[i] ?? "").trim() || `Column ${i + 1}`;
@@ -95,7 +99,7 @@ export function parseTable(text: string, opts: { delimiter?: string } = {}): Par
   });
   const rows = body.map((cells) => ({
     id: newRowId(),
-    values: Object.fromEntries(columns.map((c, i) => [c.id, (cells[i] ?? "").trim()])),
+    values: Object.fromEntries(columns.map((c, i) => [c.id, cells[i] ?? ""])),
   }));
   return { columns, rows, warnings };
 }
@@ -120,8 +124,8 @@ const KEY_HINTS = ["sku", "id", "key", "code", "partnumber", "partno", "part", "
 /** A column whose values are all filled and unique, preferring names like SKU / ID / Code. */
 export function guessKeyColumn(columns: DataColumn[], rows: DataRow[]): string | undefined {
   const unique = columns.filter((c) => {
-    const vs = rows.map((r) => (r.values[c.id] ?? "").trim());
-    return vs.length > 0 && vs.every(Boolean) && new Set(vs.map(slugify)).size === vs.length;
+    const vs = rows.map((r) => r.values[c.id] ?? "");
+    return vs.length > 0 && vs.every((v) => v.trim()) && new Set(vs).size === vs.length;
   });
   for (const h of KEY_HINTS) {
     const hit = unique.find((c) => normalizeName(c.name) === h);
@@ -134,7 +138,21 @@ export function guessKeyColumn(columns: DataColumn[], rows: DataRow[]): string |
 export const defaultIdPrefix = (templateId: string) => `${templateId.replace(/^t-/, "l-")}-`;
 
 /** Stable label id for a record key under a template (also used by the public API). */
-export const keyedLabelId = (templateId: string, key: string) => `${defaultIdPrefix(templateId)}${slugify(key)}`;
+export const keyedLabelId = (templateId: string, key: string) => recordId(`api:${templateId}`, key);
+
+// A compact, URL-safe locator for QR codes. The server always checks the full
+// namespace and exact key before writing, including on a locator collision.
+function recordId(namespace: string, key: string) {
+  const body = JSON.stringify([namespace, key]);
+  let a = 0x811c9dc5;
+  let b = 0x9747b28c;
+  for (let i = 0; i < body.length; i++) {
+    const unit = body.charCodeAt(i);
+    a = Math.imul(a ^ unit, 0x01000193);
+    b = Math.imul(b ^ unit, 0x5bd1e995);
+  }
+  return `l2-${(a >>> 0).toString(36)}-${(b >>> 0).toString(36)}`;
+}
 
 /** A new link with fields auto-matched and a guessed key column. */
 export function createLink(d: Pick<Dataset, "columns" | "rows">, template: Template): DatasetLink {
@@ -149,13 +167,20 @@ export function createLink(d: Pick<Dataset, "columns" | "rows">, template: Templ
 }
 
 /** The record key of a row ("" when the link has no key column or the cell is empty). */
-export const rowKey = (link: DatasetLink, row: DataRow) => (link.keyColumn ? (row.values[link.keyColumn] ?? "").trim() : "");
+export const rowKey = (link: DatasetLink, row: DataRow) => (link.keyColumn ? row.values[link.keyColumn] ?? "" : "");
 
-/** Label id for a row: from the key column when filled, else from the row id. */
-export const labelIdForRow = (link: DatasetLink, row: DataRow) => {
-  const key = slugify(rowKey(link, row));
-  return `${link.idPrefix}${key || row.id}`;
-};
+export const legacyLabelIdForRow = (link: DatasetLink, row: DataRow) => `${link.idPrefix}${slugify(rowKey(link, row)) || row.id}`;
+
+export function rowIdentity(link: DatasetLink, row: DataRow, datasetId: string) {
+  const key = rowKey(link, row);
+  if (!key) return { namespace: `row:${datasetId}`, key: row.id };
+  return { namespace: link.shareApiKeys ? `api:${link.templateId}` : `dataset:${datasetId}`, key };
+}
+
+export function labelIdForRow(link: DatasetLink, row: DataRow, datasetId = link.idPrefix) {
+  const { namespace, key } = rowIdentity(link, row, datasetId);
+  return recordId(namespace, key);
+}
 
 export interface RowLabel {
   row: DataRow;
@@ -175,7 +200,7 @@ export function rowToLabel(d: Pick<Dataset, "id">, link: DatasetLink, row: DataR
   Object.assign(values, r.values);
   const templateId = r.templateId ?? link.templateId;
   if (templates && !templates.some((t) => t.id === templateId)) problems.push(`Template "${templateId}" not found`);
-  if (link.keyColumn && !rowKey(link, row)) problems.push("Key is empty: this row's label id will change if the row is re-imported");
+  if (link.keyColumn && !rowKey(link, row).trim()) problems.push("Key is empty. Fill it before creating labels.");
   const name =
     (link.nameColumn && row.values[link.nameColumn]?.trim()) ||
     rowKey(link, row) ||
@@ -183,7 +208,7 @@ export function rowToLabel(d: Pick<Dataset, "id">, link: DatasetLink, row: DataR
     "Untitled";
   const overrides: Record<string, Partial<LabelNode>> = r.overrides;
   const label: Label = {
-    id: labelIdForRow(link, row),
+    id: labelIdForRow(link, row, d.id),
     templateId,
     name,
     values,
@@ -200,7 +225,7 @@ export function datasetToLabels(d: Dataset, rows: DataRow[] = d.rows, templates?
   const out = rows.map((row) => rowToLabel(d, d.link!, row, templates));
   const seen = new Map<string, number>();
   for (const r of out) seen.set(r.label.id, (seen.get(r.label.id) ?? 0) + 1);
-  for (const r of out) if ((seen.get(r.label.id) ?? 0) > 1) r.problems.push("Same key as another row: only one label will be kept");
+  for (const r of out) if ((seen.get(r.label.id) ?? 0) > 1) r.problems.push("Same key as another row. Choose a unique key.");
   return out;
 }
 
@@ -222,7 +247,10 @@ export function mergeRows(
 ): MergeResult {
   const keyCol = findColumn(d.columns, opts.keyColumn ?? d.link?.keyColumn)?.id;
   const existing = new Map<string, string>();
-  if (keyCol) for (const r of d.rows) if (r.values[keyCol]) existing.set(slugify(r.values[keyCol]), r.id);
+  if (keyCol) for (const r of d.rows) if (r.values[keyCol]) {
+    if (existing.has(r.values[keyCol])) throw new Error("Duplicate existing key");
+    existing.set(r.values[keyCol], r.id);
+  }
   const plan = planRowMerge(d.columns, records, { mode: opts.mode, keyColumn: opts.keyColumn ?? d.link?.keyColumn, existing });
   const patch = new Map(plan.updates.map((u) => [u.id, u.values]));
   const rows = [...d.rows.map((r) => ({ ...r, values: { ...r.values, ...patch.get(r.id) } })), ...plan.inserts];
@@ -232,7 +260,7 @@ export function mergeRows(
 
 /** A column by id, or by name (case/punctuation-insensitive). */
 export const findColumn = (columns: DataColumn[], idOrName: string | undefined) =>
-  idOrName === undefined ? undefined : (columns.find((c) => c.id === idOrName) ?? columns.find((c) => normalizeName(c.name) === normalizeName(idOrName)));
+  idOrName === undefined ? undefined : (columns.find((c) => c.id === idOrName) ?? columns.find((c) => c.name === idOrName) ?? (normalizeName(idOrName) ? columns.find((c) => normalizeName(c.name) === normalizeName(idOrName)) : undefined));
 
 export interface RowMergePlan {
   /** All columns after the merge (new ones appended). */
@@ -250,7 +278,7 @@ export interface RowMergePlan {
 
 /**
  * Plan a merge of incoming records without holding the dataset's rows: the
- * caller passes `existing` (slug(key) -> row id) for the key column, e.g. from
+ * caller passes `existing` (exact key -> row id) for the key column, e.g. from
  * a database query, and applies the plan in batches. Same semantics as
  * `mergeRows` (which is built on this): records are keyed by column name or
  * id, unknown columns are added, records with the same key update one row.
@@ -287,8 +315,8 @@ export function planRowMerge(
   let updated = 0;
   for (const rec of records) {
     const values: Record<string, string> = {};
-    for (const [k, v] of Object.entries(rec)) values[colFor(k)] = v === null || v === undefined ? "" : String(v).trim();
-    const key = keyCol && mode === "upsert" ? slugify(values[keyCol] ?? "") : "";
+    for (const [k, v] of Object.entries(rec)) values[colFor(k)] = v === null || v === undefined ? "" : String(v);
+    const key = keyCol && mode === "upsert" ? values[keyCol] ?? "" : "";
     const hitId = key ? existing.get(key) : undefined;
     const hitNew = key && !hitId ? fresh.get(key) : undefined;
     if (hitId) {

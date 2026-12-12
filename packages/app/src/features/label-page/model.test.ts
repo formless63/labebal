@@ -40,7 +40,7 @@ describe("label page model", () => {
       { id: "r-2", values: { "c-sku": "NUT-M3" } },
     ];
     const id = labelIdForRow(link, rows[1]);
-    expect(id).toBe("l-drawer-nut-m3");
+    expect(id).toMatch(/^l2-/);
     expect(rowForLabel(link, id, rows)?.id).toBe("r-2");
     expect(rowForLabel(link, "other-nut-m3", rows)).toBeUndefined();
     expect(datasetOfLabel({ tags: ["folder:Drawers", "dataset:ds-drawer-akro"] })).toBe("ds-drawer-akro");

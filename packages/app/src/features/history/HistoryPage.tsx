@@ -1,10 +1,13 @@
 "use client";
+import { useCan } from "../auth/me-client";
 import { useDeferredValue, useState } from "react";
 import { useRouter } from "../../lib/router";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { IconBan, IconHistory, IconPlaylistAdd, IconPrinter, IconRestore, IconSearch, IconUser } from "@tabler/icons-react";
 import { toast } from "sonner";
-import { materialById, ribbonById, type Label, type LabelNode, type Library, type Template } from "@labebal/core";
+import type { HistoryEntry } from "../../server/history";
+import type { FrozenCopy } from "../labels/print-jobs";
+import { materialById, ribbonById } from "@labebal/core";
 import { Page } from "../../components/app-shell";
 import { promptDialog } from "../../components/dialogs";
 import { Badge } from "../../components/ui/badge";
@@ -22,42 +25,6 @@ import { usePrinter } from "../labels/printer";
 import { useLabelStore } from "../labels/store";
 import { useRuns } from "../runs/api";
 import { apiRoot } from "../../lib/base";
-
-interface HistoryItem {
-  labelId: string;
-  name: string;
-  templateId: string;
-  templateName?: string;
-  qty: number;
-  invert: boolean;
-  values?: Record<string, string>;
-  overrides?: Record<string, Partial<LabelNode>>;
-  templateVersion?: number;
-  thumb?: string;
-}
-
-interface HistoryEntry {
-  id: string;
-  printedAt: string;
-  source: string;
-  printer: string;
-  sizeId: string;
-  sizeName: string;
-  material: string;
-  ribbon: string;
-  invertAll: boolean;
-  totalQty: number;
-  items: HistoryItem[];
-  client: string;
-  who: string;
-  voidedAt: string | null;
-  voidReason: string;
-  voidedBy: string;
-}
-
-interface Snapshot extends HistoryEntry {
-  templates: { templateId: string; version: number; doc: Template }[];
-}
 
 const PAGE = 50;
 
@@ -84,6 +51,7 @@ export function HistoryPage() {
   const [voided, setVoided] = useState<string | undefined>();
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
+  const canPrint = useCan("printer");
   const [reprinting, setReprinting] = useState<HistoryEntry | null>(null);
   const search = useDeferredValue(q.trim());
   const { data: runs } = useRuns();
@@ -93,7 +61,7 @@ export function HistoryPage() {
   const params = { q: search, source, who, voided, from, to };
   const hist = useInfiniteQuery({
     queryKey: ["history", params],
-    initialPageParam: "",
+    initialPageParam: { before: "", beforeId: "" },
     queryFn: ({ pageParam }) => {
       const sp = new URLSearchParams({ limit: String(PAGE) });
       if (search) sp.set("q", search);
@@ -102,10 +70,13 @@ export function HistoryPage() {
       if (voided) sp.set("voided", voided);
       if (from) sp.set("from", new Date(`${from}T00:00`).toISOString());
       if (to) sp.set("to", new Date(new Date(`${to}T00:00`).getTime() + 86_400_000).toISOString());
-      if (pageParam) sp.set("before", pageParam);
+      if (pageParam.before) {
+        sp.set("before", pageParam.before);
+        sp.set("beforeId", pageParam.beforeId);
+      }
       return fetch(`${apiRoot()}/history?${sp}`).then((r) => json<HistoryEntry[]>(r));
     },
-    getNextPageParam: (last) => (last.length === PAGE ? last[last.length - 1].printedAt : undefined),
+    getNextPageParam: (last) => (last.length === PAGE ? { before: last[PAGE - 1].printedAt, beforeId: last[PAGE - 1].id } : undefined),
   });
   const entries = hist.data?.pages.flat() ?? [];
   const filtered = !!(q || source || who || voided || from || to);
@@ -216,7 +187,10 @@ export function HistoryPage() {
                 {e.items.length > 6 && <span className="text-muted-foreground"> and {e.items.length - 6} more</span>}
               </div>
               <div className="flex flex-wrap gap-1">
-                <Badge variant="secondary">{e.totalQty} printed</Badge>
+                <Badge variant="secondary">{e.totalQty} confirmed</Badge>
+                {e.items.some((i) => i.uncertain) && <Badge variant="outline">{e.items.filter((i) => i.uncertain).length} uncertain</Badge>}
+                {e.items[0]?.requestId && <Badge variant="outline">Request {e.items[0].requestId}</Badge>}
+                {!!e.outcome?.batchStart && <Badge variant="outline">Copies {String(e.outcome.batchStart)}–{String(e.outcome.batchEnd)} of {String(e.outcome.total)}</Badge>}
                 <Badge variant="outline">{e.printer}</Badge>
                 <Badge variant="outline">{e.sizeName}</Badge>
                 <Badge variant="outline">
@@ -226,10 +200,10 @@ export function HistoryPage() {
               </div>
             </div>
             <div className="flex flex-col gap-1.5">
-              <Button variant="outline" size="sm" onClick={() => setReprinting(e)}>
+              <Button variant="outline" size="sm" disabled={!canPrint} onClick={() => setReprinting(e)}>
                 <IconPlaylistAdd /> Reprint
               </Button>
-              <Button variant="ghost" size="sm" onClick={() => void setVoid(e, !e.voidedAt)}>
+              <Button variant="ghost" size="sm" disabled={!canPrint} onClick={() => void setVoid(e, !e.voidedAt)}>
                 {e.voidedAt ? <IconRestore /> : <IconBan />} {e.voidedAt ? "Unvoid" : "Void"}
               </Button>
             </div>
@@ -241,72 +215,45 @@ export function HistoryPage() {
           Show older
         </Button>
       )}
-      {reprinting && <ReprintDialog entry={reprinting} onClose={() => setReprinting(null)} />}
+      {canPrint && reprinting && <ReprintDialog entry={reprinting} onClose={() => setReprinting(null)} />}
     </Page>
   );
 }
 
-/**
- * Reprint: "as printed" uses the snapshot (values + the template version it
- * printed with), "with current design" uses today's template and label.
- */
 function ReprintDialog({ entry, onClose }: { entry: HistoryEntry; onClose: () => void }) {
   const [mode, setMode] = useState<"snapshot" | "current">("snapshot");
   const [busy, setBusy] = useState(false);
   const { data: lib } = useLibrary();
   const ctx = usePrintContext();
   const p = usePrinter();
-  const enqueue = useLabelStore((s) => s.enqueue);
+  const enqueueMany = useLabelStore((s) => s.enqueueMany);
   const router = useRouter();
   const qc = useQueryClient();
-  const snap = useQuery({ queryKey: ["history", "snapshot", entry.id], queryFn: () => fetch(`${apiRoot()}/history/${entry.id}?snapshot=1`).then((r) => json<Snapshot>(r)) });
+  const snap = useQuery({ queryKey: ["history", "snapshot", entry.id], queryFn: () => fetch(`${apiRoot()}/history/${entry.id}`).then((r) => json<HistoryEntry>(r)), gcTime: 0 });
   const items = entry.items.filter((i) => i.qty > 0);
-  const have = new Set(lib?.labels.map((l) => l.id));
-  const haveT = new Set(lib?.templates.map((t) => t.id));
-  const snapshotOk = items.every((i) => i.values) && !!snap.data;
-  const missingVersions = items.filter((i) => !snap.data?.templates.some((t) => t.templateId === i.templateId && t.version === i.templateVersion));
-
-  /** Library + items to print for the chosen mode. */
-  function build(): { lib: Library; items: { label: Label; qty: number }[]; skipped: number } | null {
-    if (!lib) return null;
-    if (mode === "current") {
-      const ok = items.filter((i) => have.has(i.labelId));
-      return { lib, items: ok.map((i) => ({ label: lib.labels.find((l) => l.id === i.labelId)!, qty: i.qty })), skipped: items.length - ok.length };
-    }
-    const templates = new Map<string, Template>();
-    const out: { label: Label; qty: number }[] = [];
-    let skipped = 0;
-    items.forEach((i, n) => {
-      const v = snap.data?.templates.find((t) => t.templateId === i.templateId && t.version === i.templateVersion);
-      const t = v?.doc ?? lib.templates.find((x) => x.id === i.templateId);
-      if (!t || !i.values) return void skipped++;
-      // One template per version (two versions of a template can be in one job).
-      const tid = `${t.id}@${i.templateVersion ?? "current"}`;
-      templates.set(tid, { ...t, id: t.id });
-      out.push({ label: { id: `${i.labelId}#${n}`, templateId: t.id, name: i.name, values: i.values, ...(i.overrides ? { overrides: i.overrides } : {}), invert: i.invert }, qty: i.qty });
-    });
-    // Same template id with different versions can't share a library: print per template version.
-    return { lib: { version: 2, templates: [...templates.values()], labels: out.map((o) => o.label) }, items: out, skipped };
-  }
+  const have = new Map(lib?.labels.map((l) => [l.id, l]));
+  const original = snap.data?.items.filter((i): i is FrozenCopy => i.qty > 0 && !!i.dots) ?? [];
+  const meta = entry.outcome;
+  const complete = typeof meta?.target === "string" && items.length > 0 && original.length === items.length && original.every((i) => i.qty === 1);
+  const compatible = entry.material === ctx.settings.material && entry.ribbon === ctx.settings.ribbon && meta?.model === ctx.printer.model && meta?.dpi === ctx.printer.dpi && entry.sizeId === ctx.size.id &&
+    meta?.width === ctx.size.widthMm && meta?.height === ctx.size.heightMm;
+  const snapshotOk = complete && compatible;
+  const currentOk = items.length > 0 && items.every((i) => have.has(i.labelId));
 
   async function printNow() {
-    const b = build();
-    if (!b?.items.length) return toast.error("Nothing left to reprint");
+    if (!lib || (mode === "current" ? !currentOk : !snapshotOk)) return;
     setBusy(true);
     try {
-      // Snapshot items already carry their final invert; don't flip them again.
-      const pctx = mode === "snapshot" ? { ...ctx, settings: { ...ctx.settings, invertAll: false } } : ctx;
-      const groups = new Map<string, { label: Label; qty: number }[]>();
-      b.items.forEach((it, n) => {
-        const key = mode === "snapshot" ? `${it.label.templateId}@${items[n]?.templateVersion ?? ""}` : "all";
-        groups.set(key, [...(groups.get(key) ?? []), it]);
-      });
-      for (const [key, group] of groups) {
-        const t = mode === "snapshot" ? (snap.data?.templates.find((v) => `${v.templateId}@${v.version}` === key)?.doc ?? b.lib.templates.find((x) => x.id === group[0].label.templateId)) : undefined;
-        const glib: Library = mode === "snapshot" && t ? { version: 2, templates: [t], labels: group.map((g) => g.label) } : b.lib;
-        await printLabels(glib, group, pctx, { source: `reprint:${entry.id}` });
+      const source = `reprint:${entry.id}`;
+      if (mode === "snapshot") {
+        await printLabels(lib, [], { ...ctx, settings: { ...ctx.settings, density: entry.density ?? ctx.settings.density, invertAll: entry.invertAll } }, { source, plan: {
+          jobId: crypto.randomUUID(), target: String(meta?.target), preparedAt: String(meta?.preparedAt ?? entry.printedAt), pages: original,
+          variable: true, issues: [], answers: entry.printValues ?? undefined, counters: entry.counters ?? undefined,
+        } });
+      } else {
+        await printLabels(lib, items.map((i) => ({ label: have.get(i.labelId)!, qty: i.qty, requestId: i.requestId, lineId: i.lineId })), ctx, { source });
       }
-      toast.success(`Reprinted ${b.items.reduce((a, i) => a + i.qty, 0)} labels`, { description: b.skipped ? `${b.skipped} skipped (deleted since).` : undefined });
+      toast.success(`Reprinted ${entry.totalQty} labels`);
       void qc.invalidateQueries({ queryKey: ["history"] });
       onClose();
     } catch (e) {
@@ -316,9 +263,14 @@ function ReprintDialog({ entry, onClose }: { entry: HistoryEntry; onClose: () =>
     }
   }
 
-  function toQueue() {
+  async function toQueue() {
     const ok = items.filter((i) => have.has(i.labelId));
-    for (const i of ok) enqueue(i.labelId, i.qty);
+    try {
+      await enqueueMany(ok.flatMap((i) => Array<string>(i.qty).fill(i.labelId)), "History", lib);
+    } catch (e) {
+      toast.error(String(e));
+      return;
+    }
     const gone = items.length - ok.length;
     toast.success(`Added ${ok.reduce((a, i) => a + i.qty, 0)} labels to the print queue`, {
       description: gone ? `${gone} label${gone === 1 ? " was" : "s were"} deleted since and skipped.` : undefined,
@@ -341,33 +293,33 @@ function ReprintDialog({ entry, onClose }: { entry: HistoryEntry; onClose: () =>
           <label className={cn("flex cursor-pointer gap-3 rounded-lg border p-3", mode === "snapshot" && "border-primary ring-1 ring-primary", !snapshotOk && "opacity-60")}>
             <input type="radio" name="mode" checked={mode === "snapshot"} disabled={!snapshotOk} onChange={() => setMode("snapshot")} />
             <span className="text-sm">
-              <span className="font-medium">As printed</span>
+              <span className="font-medium">Reprint original</span>
               <span className="block text-muted-foreground">
-                {snapshotOk
-                  ? `The same values and the design version it was printed with${missingVersions.length ? " (some versions are gone: those use the current design)" : ""}.`
-                  : snap.isLoading
-                    ? "Loading the snapshot…"
-                    : "This entry is older than snapshots; use the current design."}
+                {snapshotOk ? "Original calibrated dots and copy order. Counters stay unchanged."
+                  : snap.isLoading ? "Loading the original dots…"
+                  : !complete ? "This entry lacks confirmed final dots. Exact reproduction is unavailable."
+                  : "Select the original printer, size, stock and ribbon."}
               </span>
             </span>
           </label>
           <label className={cn("flex cursor-pointer gap-3 rounded-lg border p-3", mode === "current" && "border-primary ring-1 ring-primary")}>
             <input type="radio" name="mode" checked={mode === "current"} onChange={() => setMode("current")} />
             <span className="text-sm">
-              <span className="font-medium">With current design</span>
-              <span className="block text-muted-foreground">Today&apos;s templates and label values{items.some((i) => !have.has(i.labelId) || !haveT.has(i.templateId)) ? "; labels deleted since are skipped" : ""}.</span>
+              <span className="font-medium">Print current</span>
+              <span className="block text-muted-foreground">{currentOk ? "Current designs and values with new serials." : "Some original labels are missing or unconfirmed."}</span>
             </span>
           </label>
+          {entry.items.some((i) => i.uncertain) && <p>Unconfirmed copies are excluded. Verify them in the print queue.</p>}
           {sizeDiffers && <p className="text-sm text-amber-600">Printed on {entry.sizeName}; the printer is now set to {ctx.size.name}.</p>}
           {!p.connected && <p className="text-sm text-muted-foreground">Connect the printer (top right) to print from here.</p>}
         </div>
         <DialogFooter>
           {mode === "current" && (
-            <Button variant="outline" onClick={toQueue}>
+            <Button variant="outline" disabled={!currentOk} onClick={toQueue}>
               <IconPlaylistAdd /> Add to queue
             </Button>
           )}
-          <Button disabled={!p.connected || p.busy || busy || (mode === "snapshot" && !snapshotOk)} onClick={() => void printNow()}>
+          <Button disabled={!p.connected || p.busy || busy || !lib || (mode === "snapshot" ? !snapshotOk : !currentOk)} onClick={() => void printNow()}>
             <IconPrinter /> Print now
           </Button>
         </DialogFooter>

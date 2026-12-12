@@ -36,6 +36,7 @@ const link = z.object({
   fields: z.record(z.string(), z.string()),
   keyColumn: z.string().optional(),
   nameColumn: z.string().optional(),
+  shareApiKeys: z.boolean().optional(),
   idPrefix: z.string().min(1).max(100),
   rules: ruleSetSchema,
 });
@@ -64,14 +65,16 @@ const rowFilter = z.object({
 });
 
 /** Rows to act on: `rowIds`, or a `filter` (all matching rows), or nothing (all rows). */
-export const applySchema = z.object({ rowIds: z.array(z.string()).max(50_000).optional(), filter: rowFilter.optional() });
+export const applySchema = z.object({ queue: z.boolean().optional(), preview: z.boolean().optional(), changedOnly: z.boolean().optional(), overwrite: z.string().optional(), rowIds: z.array(z.string()).max(50_000).optional(), filter: rowFilter.optional() });
 
 /** POST /api/datasets/:id/rows (browser import / add row). */
 export const rowsAddSchema = z.object({
+  review: z.boolean().optional(),
+  token: z.string().optional(),
   rows: z.array(z.record(z.string(), z.unknown())).min(1).max(50_000),
   mode: z.enum(["append", "upsert"]).optional(),
   key: z.string().max(200).optional(),
-});
+}).or(z.object({ undo: z.string().min(1) }));
 
 /** PATCH /api/datasets/:id/rows: `{ updates: [{ id, values }] }` merges cells. */
 export const rowsPatchSchema = z.object({ updates: z.array(z.object({ id, values: z.record(z.string(), str) })).min(1).max(50_000) });
@@ -156,7 +159,7 @@ const v1Label = z
   .object({
     id: id.optional(),
     templateId: id,
-    /** Record key (SKU...): id becomes `l-<template>-<key>` when no id is given. */
+    /** Record key (SKU...): exact key in this template’s API namespace. */
     key: z.string().min(1).max(200).optional(),
     name: z.string().min(1).max(500).optional(),
     values: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()]).transform(String)).default({}),

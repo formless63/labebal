@@ -22,6 +22,7 @@ export const labels = pgTable(
       .notNull()
       .references(() => templates.id, { onDelete: "cascade" }),
     name: text("name").notNull(),
+    origin: jsonb("origin").$type<{ namespace: string; key: string; digest: string }>(),
     values: jsonb("values").$type<Label["values"]>().notNull().default({}),
     overrides: jsonb("overrides").$type<Record<string, Partial<LabelNode>>>(),
     invert: boolean("invert"),
@@ -54,6 +55,7 @@ export const assets = pgTable("label_assets", {
 export const datasets = pgTable("label_datasets", {
   id: text("id").primaryKey(),
   name: text("name").notNull(),
+  undo: jsonb("undo").$type<{ columns: DataColumn[]; rows: DataRow[]; revision: string }>(),
   columns: jsonb("columns").$type<DataColumn[]>().notNull().default([]),
   /** Template + column mapping + rules (null until linked). */
   link: jsonb("link").$type<DatasetLink>(),
@@ -125,6 +127,18 @@ export interface HistoryItem {
   overrides?: Record<string, Partial<LabelNode>>;
   /** Template version (label_template_versions.version) the label was printed with. */
   templateVersion?: number;
+  /** Final calibrated 1-bit PNG plus the original position and token inputs. */
+  dots?: string;
+  requestId?: string;
+  lineId?: string;
+  revision?: string;
+  position?: number;
+  copy?: number;
+  copies?: number;
+  seq?: number;
+  numbers?: Record<string, { n: number; format?: string }>;
+  codes?: string[];
+  uncertain?: boolean;
   /** Small 1-bit PNG of the printed image (data URL); only for the first items of big jobs. */
   thumb?: string;
 }
@@ -209,6 +223,8 @@ export const counterValues = pgTable(
       .notNull()
       .references(() => counters.id, { onDelete: "cascade" }),
     scopeKey: text("scope_key").notNull().default(""),
+    /** Paused after restore. The first reconciled reservation bypasses automatic resets. */
+    recovery: text("recovery").$type<"paused" | "resumed">(),
     /** Next number to hand out. */
     next: integer("next").notNull(),
     /** Reset period of the stored value (e.g. "2026-11-19"), "" for never / on change. */

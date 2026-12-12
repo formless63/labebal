@@ -16,7 +16,8 @@ import { inkCoverage, renderLabel, type NodeFacts, type RenderOptions, type Rend
 import { resolveLabel } from "./rules";
 import { templateNodeId } from "./parts";
 import { iconStatus, imageStatus } from "./elements";
-import { placeholdersIn, boundText, type Label, type LabelNode, type Template } from "./schema";
+import { visitNodeBindings } from "./bindings";
+import { placeholdersIn, type Label, type LabelNode, type Template } from "./schema";
 
 export type PreflightSeverity = "error" | "warning" | "info";
 
@@ -24,6 +25,7 @@ export type PreflightRule =
   | "text-small"
   | "text-shrunk"
   | "text-overflow"
+  | "layout-overflow"
   | "code-invalid"
   | "code-too-small"
   | "code-thin"
@@ -108,6 +110,12 @@ export function preflight(
   const dotAt = (x: number, y: number) => img[(y * r.canvas.width + x) * 4] === 0;
 
   for (const it of r.layout.items) {
+    if (it.constraintOverflow) add(it, {
+      rule: "layout-overflow",
+      severity: "warning",
+      message: "The elements cannot fit in this frame with their current size limits.",
+      fix: "Reduce the minimum or fixed sizes, padding or gaps, or enlarge the frame.",
+    });
     const f = r.facts.get(it.node.id);
     if (!f) continue;
     const isRoot = it === r.layout.items[0];
@@ -242,9 +250,13 @@ function codeChecks(it: LaidOut, f: NodeFacts, o: PreflightOptions, add: Add, do
 }
 
 function emptyFieldCheck(it: LaidOut, values: Record<string, string>, fieldLabel: Map<string, string>, add: Add) {
-  const raw = boundText(it.node);
-  if (raw === undefined || it.text?.trim()) return;
-  const empty = placeholdersIn(raw).filter((k) => fieldLabel.has(k) && !values[k]?.trim());
+  const missing = new Set<string>();
+  visitNodeBindings(it.node, (raw, _, r, c) => {
+    const text = r === undefined ? it.text : it.table?.cells[r]?.[c!]?.text;
+    if (text?.trim()) return;
+    for (const key of placeholdersIn(raw)) if (fieldLabel.has(key) && !values[key]?.trim()) missing.add(key);
+  });
+  const empty = [...missing];
   if (!empty.length) return;
   const names = empty.map((k) => `"${fieldLabel.get(k)}"`).join(", ");
   add(it, {

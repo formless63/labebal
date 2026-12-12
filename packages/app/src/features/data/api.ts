@@ -1,7 +1,7 @@
 "use client";
 /** Dataset data access (TanStack Query). Rows are paged from the server; edits patch rows / cells. */
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import type { DataColumn, DataRow, Dataset, DatasetLink } from "@labebal/core";
+import type { Label, DataColumn, DataRow, Dataset, DatasetLink } from "@labebal/core";
 import { LIBRARY_KEY } from "../labels/api";
 import { apiRoot } from "../../lib/base";
 
@@ -16,6 +16,7 @@ export interface DatasetSummary {
 
 /** A dataset without its rows (what the editor holds in memory). */
 export interface DatasetMeta {
+  canUndo?: boolean;
   id: string;
   name: string;
   columns: DataColumn[];
@@ -25,9 +26,11 @@ export interface DatasetMeta {
 }
 
 export interface ApplyResult {
+  overwrite?: string;
   created: number;
   updated: number;
   labelIds: string[];
+  queued?: { snapshot: Label; design: string }[];
   skipped: { rowId: string; reason: string }[];
 }
 
@@ -78,7 +81,7 @@ export const selectionBody = (s: Selection): { rowIds?: string[]; filter?: RowFi
   s.mode === "ids" ? (s.ids.size ? { rowIds: [...s.ids] } : undefined) : { filter: { ...s.filter, excludeIds: [...s.except] } };
 
 export const DATASETS_KEY = ["datasets"] as const;
-const datasetKey = (id: string) => ["datasets", id] as const;
+export const datasetKey = (id: string) => ["datasets", id] as const;
 export const rowsKey = (id: string) => ["datasets", id, "rows"] as const;
 
 export async function json<T>(res: Response): Promise<T> {
@@ -145,13 +148,6 @@ export function useDatasetActions() {
     },
   });
 
-  /** Save name / columns / link. */
-  const patch = useMutation({
-    mutationFn: ({ id, ...p }: { id: string; name?: string; columns?: DataColumn[]; link?: DatasetLink | null }) =>
-      send(base(id), "PATCH", p).then((r) => json<DatasetMeta>(r)),
-    onSuccess: () => void refreshList(),
-  });
-
   const remove = useMutation({
     mutationFn: (id: string) => send(base(id), "DELETE").then((r) => json<void>(r)),
     onSuccess: (_v, id) => {
@@ -173,44 +169,138 @@ export function useDatasetActions() {
   });
 
   const applyLabels = useMutation({
-    mutationFn: ({ id, ...body }: { id: string; rowIds?: string[]; filter?: RowFilter }) =>
+    mutationFn: ({ id, ...body }: { id: string; rowIds?: string[]; filter?: RowFilter; changedOnly?: boolean; queue?: boolean; overwrite?: string }) =>
       send(`${base(id)}/labels`, "POST", body).then((r) => json<ApplyResult>(r)),
-    onSuccess: () => qc.invalidateQueries({ queryKey: LIBRARY_KEY }),
+    onSuccess: (_, v) => Promise.all([qc.invalidateQueries({ queryKey: LIBRARY_KEY }), qc.invalidateQueries({ queryKey: [...rowsKey(v.id), "status"] })]),
   });
 
-  return { create, patch, remove, addRows, deleteRows, applyLabels };
+  return { create, remove, addRows, deleteRows, applyLabels };
 }
 
 /**
  * Batches cell edits: changes collect per row and go out as one
  * `PATCH .../rows` shortly after typing stops (or on `flush`).
  */
-export function createCellSaver(datasetId: string, onError: (e: Error) => void, delay = 400) {
-  let pending = new Map<string, Record<string, string>>();
+export function createCellSaver(datasetId: string, onError: (e: Error) => void, delay = 400, onDirty?: (dirty: boolean) => void) {
+  const pending = new Map<string, Record<string, string>>();
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let inflight: Promise<void> = Promise.resolve();
-  const flush = (keepalive = false) => {
+  let flight: Promise<void> | undefined;
+  const flush = (keepalive = false): Promise<void> => {
     clearTimeout(timer);
-    timer = undefined;
-    if (!pending.size) return inflight;
-    const updates = [...pending].map(([id, values]) => ({ id, values }));
-    pending = new Map();
-    inflight = inflight
-      .then(() => send(`${base(datasetId)}/rows`, "PATCH", { updates }, keepalive ? { keepalive: true } : undefined))
-      .then((r) => json<unknown>(r))
-      .then(() => undefined)
-      .catch((e: Error) => onError(e));
-    return inflight;
+    if (flight) return flight;
+    if (!pending.size) return Promise.resolve();
+    // Keep each snapshot until acknowledged. Edits during the request replace
+    // the row object, so the older response cannot clear newer values.
+    flight = (async () => {
+      while (pending.size) {
+        const updates = [...pending].map(([id, values]) => ({ id, values }));
+        const response = await send(`${base(datasetId)}/rows`, "PATCH", { updates }, { keepalive });
+        const result = await json<{ updated: number }>(response);
+        if (result.updated !== updates.length) throw new Error("Some rows no longer exist. Review the table before continuing.");
+        for (const { id, values } of updates) if (pending.get(id) === values) pending.delete(id);
+      }
+      onDirty?.(false);
+    })().catch((e: Error) => {
+      clearTimeout(timer);
+      onError(e);
+      throw e;
+    }).finally(() => { flight = undefined; });
+    return flight;
   };
   return {
     set(rowId: string, column: string, value: string) {
       pending.set(rowId, { ...pending.get(rowId), [column]: value });
+      onDirty?.(true);
       clearTimeout(timer);
-      timer = setTimeout(() => void flush(), delay);
+      timer = setTimeout(() => void flush().catch(() => {}), delay);
+    },
+    value(rowId: string, column: string) {
+      return pending.get(rowId)?.[column];
     },
     flush,
     get dirty() {
       return pending.size > 0;
+    },
+  };
+}
+
+type MetaPatch = { name?: string; columns?: DataColumn[]; link?: DatasetLink | null };
+
+// One writer per dataset and signed-in query cache. Keep unacknowledged
+// drafts in memory across client navigation, without storing private rows
+// in browser storage or allowing a late response to discard a newer edit.
+const writers = new WeakMap<QueryClient, Map<string, ReturnType<typeof createWriter>>>();
+export function datasetWriter(qc: QueryClient, id: string) {
+  let cache = writers.get(qc);
+  if (!cache) writers.set(qc, cache = new Map());
+  let writer = cache.get(id);
+  if (!writer) cache.set(id, writer = createWriter(qc, id));
+  return writer;
+}
+
+function createWriter(qc: QueryClient, id: string) {
+  let patch: MetaPatch = {};
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let saving: Promise<void> | undefined;
+  let error: Error | undefined;
+  const listeners = new Set<() => void>();
+  const notify = () => { for (const listener of listeners) listener(); };
+  const fail = (e: Error) => {
+    error = e;
+    clearTimeout(timer);
+    notify();
+  };
+  const saver = createCellSaver(id, fail, 400, (pending) => {
+    if (!pending) {
+      if (!Object.keys(patch).length) error = undefined;
+      invalidateRows(qc, id);
+    }
+    notify();
+  });
+  const dirty = () => saver.dirty || Object.keys(patch).length > 0;
+
+  async function drain() {
+    do {
+      await saver.flush();
+      if (!Object.keys(patch).length) continue;
+      const snapshot = patch;
+      const saved = await send(base(id), "PATCH", snapshot).then((r) => json<DatasetMeta>(r));
+      if (snapshot === patch) patch = {};
+      qc.setQueryData(datasetKey(id), saved);
+      void qc.invalidateQueries({ queryKey: DATASETS_KEY, exact: true });
+    } while (dirty());
+    error = undefined;
+  }
+
+  function flush(): Promise<void> {
+    clearTimeout(timer);
+    if (saving) return saving;
+    if (!dirty()) return Promise.resolve();
+    saving = drain().catch((e: Error) => {
+      fail(e);
+      throw e;
+    }).finally(() => {
+      saving = undefined;
+      notify();
+    });
+    notify();
+    return saving;
+  }
+
+  return {
+    saver, flush, dirty,
+    get patch() { return patch; },
+    get error() { return error; },
+    get saving() { return !!saving; },
+    change(p: MetaPatch) {
+      patch = { ...patch, ...p };
+      clearTimeout(timer);
+      timer = setTimeout(() => void flush().catch(() => {}), 700);
+      notify();
+    },
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
     },
   };
 }

@@ -9,6 +9,8 @@
  *   signed-in user, else in this browser. Empty folders created here are
  *   shared with the team. Both synced by features/settings/sync.tsx.
  */
+import { migratePreferences } from "../settings/migrate-preferences";
+import { getScope, subscribeScope } from "../auth/session";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import type { Label } from "@labebal/core";
@@ -157,6 +159,18 @@ export const useLibraryPrefs = create<LibraryPrefs>()(
       },
       dropNewFolder: (path) => set({ newFolders: get().newFolders.filter((p) => p !== path) }),
     }),
-    { name: "labebal:library-prefs" },
+    { name: "labebal:library-prefs", skipHydration: true },
   ),
 );
+
+function restorePrefs() {
+  const scope = getScope();
+  if (!scope || !useLibraryPrefs.persist) return;
+  const name = "labebal:library-prefs:" + scope;
+  if (useLibraryPrefs.persist.getOptions().name === name) return;
+  migratePreferences();
+  useLibraryPrefs.persist.setOptions({ name });
+  void useLibraryPrefs.persist.rehydrate();
+}
+subscribeScope(restorePrefs);
+restorePrefs();

@@ -1,7 +1,8 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 import { toast } from "sonner";
-import { findParent, type Template } from "@labebal/core";
+import { findParent } from "@labebal/core";
+import { flushDocument, subscribeWrites, writeStatus } from "../labels/documents";
 import { useLibrary, useLibraryActions } from "../labels/api";
 import { templateToComponent } from "./library";
 import { isTyping } from "./Canvas";
@@ -100,66 +101,48 @@ export function useEditorShortcuts() {
 
 export type SaveStatus = "saved" | "pending" | "saving" | "error";
 
-/** Debounced autosave of the edited template; returns a status for the indicator. */
-export function useAutosave(delayMs = 800): SaveStatus {
+function editedDocument() {
+  const { mode, template } = useEditor.getState();
+  return mode.kind === "component" ? ["components", mode.id] as const : ["templates", template!.id] as const;
+}
+
+export function retryEdit() {
+  const [kind, id] = editedDocument();
+  void flushDocument(kind, id);
+}
+
+/** Capture each edit before the debounce window. The document queue owns
+ * retries and survives leaving this editor. Keep the original revision even
+ * if a library refresh arrives while this editor is open. */
+export function useAutosave(): SaveStatus {
   const actions = useLibraryActions();
   const { data: lib } = useLibrary();
-  const ref = useRef({ actions, lib });
+  const [kind, id] = editedDocument();
+  const initial = useRef({ template: useEditor.getState().template!, component: lib?.components?.find((c) => c.id === id) });
+  const status = () => writeStatus(kind, id);
   useEffect(() => {
-    ref.current = { actions, lib };
-  });
-  /** Save the template, or (component mode) the component it stands for. */
-  const actionsRef = useRef({
-    saveTemplate: (t: Template, o: { immediate: true }): Promise<boolean> | undefined => {
-      const mode = useEditor.getState().mode;
-      if (mode.kind !== "component") return ref.current.actions.saveTemplate(t, o);
-      const c = ref.current.lib?.components?.find((x) => x.id === mode.id);
-      return c ? ref.current.actions.saveComponent(templateToComponent(t, c), o) : Promise.resolve(false);
-    },
-  });
-  const revision = useEditor((s) => s.revision);
-  const [saved, setSaved] = useState({ rev: 0, ok: true });
-  const [saving, setSaving] = useState(false);
-  const pendingRev = useRef(0);
-
-  useEffect(() => {
-    if (revision === 0) return;
-    pendingRev.current = revision;
-    const id = setTimeout(async () => {
-      const t = useEditor.getState().template;
-      if (!t) return;
-      setSaving(true);
-      const ok = (await actionsRef.current.saveTemplate(t, { immediate: true })) ?? true;
-      setSaving(false);
-      setSaved({ rev: revision, ok });
-      if (pendingRev.current === revision) pendingRev.current = 0;
-      if (!ok) toast.error("Couldn't save the template. Your changes are kept here; they'll be retried with the next change.");
-    }, delayMs);
-    return () => clearTimeout(id);
-  }, [revision, delayMs]);
-
-  // Flush unsaved work when leaving the page or the editor.
-  useEffect(() => {
-    const flush = () => {
-      const t = useEditor.getState().template;
-      if (pendingRev.current && t) {
-        pendingRev.current = 0;
-        void actionsRef.current.saveTemplate(t, { immediate: true });
+    const unsubscribe = useEditor.subscribe((state, prev) => {
+      const t = state.template;
+      if (!t || !state.revision || state.revision === prev.revision || t.id !== initial.current.template.id) return;
+      const base = initial.current;
+      if (kind === "components" && base.component) {
+        const component = templateToComponent(t, base.component);
+        actions.saveComponent(component, { base: base.component });
+        base.component = component;
+      } else if (kind === "templates") {
+        if (!state.committed) actions.saveTemplate(t, { base: base.template });
+        base.template = t;
       }
-    };
-    const onUnload = (e: BeforeUnloadEvent) => {
-      if (!pendingRev.current) return;
-      flush();
-      e.preventDefault();
+    });
+    const onUnload = (event: BeforeUnloadEvent) => {
+      if (status() !== "saved") event.preventDefault();
     };
     window.addEventListener("beforeunload", onUnload);
     return () => {
+      unsubscribe();
       window.removeEventListener("beforeunload", onUnload);
-      flush();
+      if (status() === "pending") void flushDocument(kind, id);
     };
-  }, []);
-
-  if (saving) return "saving";
-  if (revision !== saved.rev && revision !== 0) return "pending";
-  return saved.ok ? "saved" : "error";
+  }, [kind, id]);
+  return useSyncExternalStore(subscribeWrites, status, () => "saved");
 }

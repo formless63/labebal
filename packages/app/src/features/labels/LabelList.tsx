@@ -44,7 +44,8 @@ import {
   DropdownMenuTrigger,
 } from "../../components/ui/dropdown-menu";
 import { Input } from "../../components/ui/input";
-import { ScrollArea } from "../../components/ui/scroll-area";
+import { useVirtualizer } from "@tanstack/react-virtual";
+import { useCan } from "../auth/me-client";
 import { cn } from "../../lib/utils";
 import { useRuns } from "../runs/api";
 import { exportPngs, exportProofPdf, type ExportItem } from "../library/export";
@@ -67,30 +68,17 @@ type View = "folders" | "favourites";
 const DRAG = "application/x-labebal-labels";
 const INDENT = 14;
 
-/** Only mounts its children once scrolled near the viewport (200+ label previews stay cheap). */
-function Lazy({ children, className, style }: { children: React.ReactNode; className?: string; style?: React.CSSProperties }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [seen, setSeen] = useState(false);
-  useEffect(() => {
-    const el = ref.current;
-    if (!el || seen) return;
-    const io = new IntersectionObserver((es) => es.some((e) => e.isIntersecting) && setSeen(true), { rootMargin: "300px" });
-    io.observe(el);
-    return () => io.disconnect();
-  }, [seen]);
-  return (
-    <div ref={ref} className={className} style={style}>
-      {seen ? children : null}
-    </div>
-  );
-}
-
 export function LabelList({ lib }: { lib: Library }) {
   const ctx = usePrintContext();
   const { settings, printer, size } = ctx;
   const selected = useLabelStore((s) => s.selectedLabelId);
   const select = useLabelStore((s) => s.select);
-  const enqueue = useLabelStore((s) => s.enqueue);
+  const enqueueMany = useLabelStore((s) => s.enqueueMany);
+  const canPrint = useCan("printer");
+  const canEdit = useCan("editor");
+  const canQueue = useLabelStore((s) => s.queueReady) && canPrint;
+  const labels = useMemo(() => new Map(lib.labels.map((l) => [l.id, l])), [lib.labels]);
+  const templates = useMemo(() => new Map(lib.templates.map((t) => [t.id, t])), [lib.templates]);
   const queue = useLabelStore((s) => s.queue);
   const actions = useLibraryActions();
   const qc = useQueryClient();
@@ -112,7 +100,7 @@ export function LabelList({ lib }: { lib: Library }) {
 
   const tree = useMemo(() => buildTree(lib.labels, newFolders), [lib.labels, newFolders]);
   const open = useMemo(() => new Set(openFolders), [openFolders]);
-  const pinnedLabels = useMemo(() => pinned.map((id) => lib.labels.find((l) => l.id === id)).filter((l): l is Label => !!l), [pinned, lib.labels]);
+  const pinnedLabels = useMemo(() => pinned.map((id) => labels.get(id)).filter((l): l is Label => !!l), [pinned, labels]);
 
   // What filters look at per label: tags (own + template's), template, source, inverted.
   const facts = useMemo(() => {
@@ -163,7 +151,7 @@ export function LabelList({ lib }: { lib: Library }) {
   }
 
   // Open the folders leading to the selected label so it is visible.
-  const current = lib.labels.find((l) => l.id === selected);
+  const current = selected ? labels.get(selected) : undefined;
   const currentFolder = current ? folderOf(current) : "";
   useEffect(() => {
     if (!currentFolder) return;
@@ -171,7 +159,75 @@ export function LabelList({ lib }: { lib: Library }) {
   }, [currentFolder, setFolderOpen]);
 
   const checkedLabels = lib.labels.filter((l) => checked.has(l.id));
-  const toggleCheck = (id: string) => setChecked((s) => (s.has(id) ? new Set([...s].filter((x) => x !== id)) : new Set([...s, id])));
+  async function addLabels(list: Label[]) {
+    setBusy(true);
+    try {
+      await enqueueMany(list.map((l) => l.id), "Library", lib);
+      toast.success(`Added ${list.length} to the queue`);
+    } catch (e) {
+      toast.error(String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  // One scroll surface for filtered results, pinned copies and all expanded folders.
+  type Row = { kind: "label"; label: Label; depth: number; showFolder: boolean }
+    | { kind: "folder"; folder: TreeFolder }
+    | { kind: "heading"; text: string; depth: number };
+  const rows = useMemo(() => {
+    const out: Row[] = [];
+    function append(list: Label[], depth: number, showFolder = false) {
+      for (const label of list) out.push({ kind: "label", label, depth, showFolder });
+    }
+    function folder(f: TreeFolder) {
+      out.push({ kind: "folder", folder: f });
+      if (!open.has(f.path)) return;
+      f.folders.forEach(folder);
+      append(f.labels, f.depth + 1);
+      if (!f.count && !f.folders.length) out.push({ kind: "heading", depth: f.depth + 1, text: "Empty: drag labels here." });
+    }
+    if (flat) {
+      append(flat, 0, true);
+      if (!flat.length) out.push({ kind: "heading", depth: 0, text: search || filtering ? "No labels match." : "No favorites yet: use ☆ on a label." });
+    } else {
+      if (pinnedLabels.length) {
+        out.push({ kind: "heading", depth: 0, text: "Pinned" });
+        append(pinnedLabels, 0, true);
+      }
+      tree.folders.forEach(folder);
+      if (tree.folders.length) out.push({ kind: "heading", depth: 0, text: "Not in a folder" });
+      append(tree.labels, 0);
+      if (!lib.labels.length) out.push({ kind: "heading", depth: 0, text: "No labels yet." });
+    }
+    return out;
+  }, [flat, tree, pinnedLabels, open, search, filtering, lib.labels.length]);
+  const scroll = useRef<HTMLDivElement>(null);
+  const virt = useVirtualizer({
+    count: rows.length, getScrollElement: () => scroll.current, overscan: 5,
+    estimateSize: (i) => rows[i].kind === "label" ? 54 : 32,
+    getItemKey: (i) => {
+      const r = rows[i];
+      return r.kind === "label" ? `label:${r.showFolder}:${r.label.id}` : r.kind === "folder" ? "folder:" + r.folder.path : i;
+    },
+  });
+  const anchor = useRef<Row | null>(null);
+  function toggleCheck(index: number, extend: boolean) {
+    const current = rows[index];
+    if (current.kind !== "label") return;
+    const start = extend && anchor.current ? rows.indexOf(anchor.current) : -1;
+    const from = start < 0 ? index : start;
+    const next = new Set(checked);
+    const remove = checked.has(current.label.id);
+    for (let i = Math.min(from, index); i <= Math.max(from, index); i++) {
+      const r = rows[i];
+      if (r.kind !== "label") continue;
+      if (remove) next.delete(r.label.id);
+      else next.add(r.label.id);
+    }
+    if (start < 0) anchor.current = current;
+    setChecked(next);
+  }
   const allIn = (f: TreeFolder): Label[] => [...f.labels, ...f.folders.flatMap(allIn)];
 
   /** Opens the picker (which design the label uses, or a new design). */
@@ -244,7 +300,7 @@ export function LabelList({ lib }: { lib: Library }) {
     const loose = lib.labels.filter((l) => !folderOf(l));
     let n = 0;
     for (const l of loose) {
-      const t = lib.templates.find((x) => x.id === l.templateId);
+      const t = templates.get(l.templateId);
       if (!t?.name) continue;
       actions.saveLabel(withFolder(l, t.name.replaceAll("/", "-")), { immediate: true });
       n++;
@@ -292,8 +348,8 @@ export function LabelList({ lib }: { lib: Library }) {
     }
   }
 
-  const byId = (id: string) => lib.labels.find((l) => l.id === id);
-  const queueItems = queue.map((q) => ({ label: byId(q.labelId)!, qty: q.qty })).filter((i) => i.label && i.qty > 0);
+  const byId = (id: string) => labels.get(id);
+  const queueItems = queue.map((q) => ({ label: q.snapshot ?? byId(q.labelId)!, qty: q.qty })).filter((i) => i.label && i.qty > 0);
   const shown = flat ?? lib.labels;
   const exportSources = (kind: "pdf" | "png") => (
     <>
@@ -338,17 +394,18 @@ export function LabelList({ lib }: { lib: Library }) {
     },
   });
 
-  const row = (l: Label, depth: number, showFolder = false) => {
-    const t = lib.templates.find((x) => x.id === l.templateId);
+  const row = (l: Label, depth: number, showFolder: boolean, index: number) => {
+    const scale = Math.min(2.6, 52 / size.widthMm, 40 / size.heightMm);
+    const t = templates.get(l.templateId);
     const fav = favourites.includes(l.id);
     const pin = pinned.includes(l.id);
     const f = folderOf(l);
     return (
-      <li key={l.id}>
+      <>
         <div
-          className={cn("group flex items-center gap-1 rounded-md pr-1", l.id === selected && "bg-accent")}
-          style={{ paddingLeft: depth * INDENT }}
-          draggable
+          className={cn("group flex items-center gap-0.5 rounded-md pr-1", l.id === selected && "bg-accent")}
+          style={{ paddingLeft: Math.min(depth, 3) * INDENT }}
+          draggable={canEdit}
           onDragStart={(e) => {
             const ids = checked.has(l.id) ? [...checked] : [l.id];
             e.dataTransfer.setData(DRAG, ids.join(","));
@@ -356,13 +413,13 @@ export function LabelList({ lib }: { lib: Library }) {
           }}
         >
           <Checkbox
-            className={cn("ml-1 opacity-0 group-hover:opacity-100 focus-visible:opacity-100", checked.size > 0 && "opacity-100")}
+            className={cn("ml-1 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 pointer-coarse:opacity-100", checked.size > 0 && "opacity-100")}
             checked={checked.has(l.id)}
-            onCheckedChange={() => toggleCheck(l.id)}
+            onClick={(e) => toggleCheck(index, e.shiftKey)}
             aria-label={`Select ${l.name}`}
           />
-          <button className="flex min-w-0 flex-1 items-center gap-2.5 p-1.5 text-left" onClick={() => (select(l.id), setHere(f))}>
-            <Lazy className="shrink-0" style={{ width: size.widthMm * 2.6, height: size.heightMm * 2.6 }}>
+          <button title={l.name} className="flex min-h-11 min-w-0 flex-1 items-center gap-2 px-1 py-1.5 text-left" onClick={() => (select(l.id), setHere(f))}>
+            <span className="shrink-0">
               {t && (
                 <LabelPreview
                   template={t}
@@ -373,23 +430,23 @@ export function LabelList({ lib }: { lib: Library }) {
                   material={settings.material}
                   ribbon={settings.ribbon}
                   marginMm={settings.marginMm}
-                  scale={2.6}
+                  scale={scale}
                 />
               )}
-            </Lazy>
+            </span>
             <span className="min-w-0">
-              <span className="flex items-center gap-1 truncate text-sm">
-                {pin && <IconPin className="size-3.5 shrink-0 text-muted-foreground" aria-label="Pinned" />}
-                <span className="truncate">{l.name}</span>
-                <PackBadge lib={lib as LibraryWithPacks} kind="label" id={l.id} compact />
+              <span className="block text-sm leading-tight whitespace-normal [overflow-wrap:anywhere]">
+                {pin && <IconPin className="mr-1 inline size-3.5 text-muted-foreground" aria-label="Pinned" />}
+                {l.name}
+                <PackBadge lib={lib as LibraryWithPacks} kind="label" id={l.id} compact className="ml-1 align-middle" />
               </span>
-              {f && showFolder && <span className="block truncate text-xs text-muted-foreground">{f}</span>}
+              {f && showFolder && <span title={f} className="block truncate text-xs text-muted-foreground">{f}</span>}
             </span>
           </button>
           <Button
             size="icon-sm"
             variant="ghost"
-            className={cn(!fav && "opacity-0 group-hover:opacity-100 focus-visible:opacity-100")}
+            className={cn(!fav && "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 pointer-coarse:opacity-100")}
             title={fav ? "Remove from favorites" : "Add to favorites"}
             aria-pressed={fav}
             onClick={() => toggleFavourite(l.id)}
@@ -403,13 +460,13 @@ export function LabelList({ lib }: { lib: Library }) {
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
-              <DropdownMenuItem onSelect={() => enqueue(l.id)}>
+              <DropdownMenuItem disabled={!canQueue || busy} onSelect={() => void addLabels([l])}>
                 <IconPlus /> Add one to the print queue
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => togglePin(l.id)}>
                 {pin ? <IconPinnedOff /> : <IconPin />} {pin ? "Unpin" : "Pin to top"}
               </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => void moveTo([l])}>
+              <DropdownMenuItem disabled={!canEdit} onSelect={() => void moveTo([l])}>
                 <IconFolderOpen /> Move to folder…
               </DropdownMenuItem>
               <DropdownMenuSeparator />
@@ -420,26 +477,26 @@ export function LabelList({ lib }: { lib: Library }) {
                 <IconFileTypePdf /> Proof sheet (PDF)
               </DropdownMenuItem>
               {packOf(lib as LibraryWithPacks, "label", l.id)?.changed && (
-                <DropdownMenuItem onSelect={() => void packActions.reset({ items: [{ kind: "label", id: l.id }] }).then(() => toast.success(`"${l.name}" reset to the pack version`), (e) => toast.error(String(e.message ?? e)))}>
+                <DropdownMenuItem disabled={!canEdit} onSelect={() => void packActions.reset({ items: [{ kind: "label", id: l.id }] }).then(() => toast.success(`"${l.name}" reset to the pack version`), (e) => toast.error(String(e.message ?? e)))}>
                   <IconRestore /> Reset to pack version
                 </DropdownMenuItem>
               )}
             </DropdownMenuContent>
           </DropdownMenu>
-          <Button size="icon-sm" variant="ghost" title="Add one to print queue" onClick={() => enqueue(l.id)}>
+          <Button size="icon-sm" variant="ghost" title="Add one to print queue" disabled={!canQueue || busy} onClick={() => void addLabels([l])}>
             <IconPlus />
           </Button>
         </div>
-      </li>
+      </>
     );
   };
 
   const folderRow = (f: TreeFolder): React.ReactNode => {
     const isOpen = open.has(f.path);
     return (
-      <li key={`folder:${f.path}`}>
+      <>
         <div
-          className={cn("group flex items-center gap-1 rounded-md pr-1 hover:bg-accent/50", dropTarget === f.path && "bg-primary/10 ring-1 ring-primary", here === f.path && "font-medium")}
+          className={cn("group flex items-center gap-0.5 rounded-md pr-1 hover:bg-accent/50", dropTarget === f.path && "bg-primary/10 ring-1 ring-primary", here === f.path && "font-medium")}
           style={{ paddingLeft: f.depth * INDENT }}
           {...dropProps(f.path)}
         >
@@ -456,13 +513,13 @@ export function LabelList({ lib }: { lib: Library }) {
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
-              <DropdownMenuItem onSelect={() => void newLabel(f.path)}>
+              <DropdownMenuItem disabled={!canEdit} onSelect={() => void newLabel(f.path)}>
                 <IconPlus /> New label here
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => void newFolder(f.path)}>
                 <IconFolderPlus /> New subfolder…
               </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => void renameFolder(f)}>
+              <DropdownMenuItem disabled={!canEdit} onSelect={() => void renameFolder(f)}>
                 <IconFolderOpen /> Rename / move…
               </DropdownMenuItem>
               {!f.count && (
@@ -471,7 +528,7 @@ export function LabelList({ lib }: { lib: Library }) {
                 </DropdownMenuItem>
               )}
               <DropdownMenuSeparator />
-              <DropdownMenuItem disabled={!f.count} onSelect={() => (allIn(f).forEach((l) => enqueue(l.id)), toast.success(`Added ${f.count} to the queue`))}>
+              <DropdownMenuItem disabled={!canQueue || busy || !f.count} onSelect={() => void addLabels(allIn(f))}>
                 <IconPlus /> Add all {f.count} to the queue
               </DropdownMenuItem>
               <DropdownMenuItem disabled={!f.count} onSelect={() => void runExport("pdf", allIn(f).map((label) => ({ label })), f.path)}>
@@ -483,18 +540,7 @@ export function LabelList({ lib }: { lib: Library }) {
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
-        {isOpen && (
-          <ul>
-            {f.folders.map(folderRow)}
-            {f.labels.map((l) => row(l, f.depth + 1))}
-            {!f.count && !f.folders.length && (
-              <li className="py-1 text-xs text-muted-foreground" style={{ paddingLeft: (f.depth + 1) * INDENT + 8 }}>
-                Empty: drag labels here.
-              </li>
-            )}
-          </ul>
-        )}
-      </li>
+      </>
     );
   };
 
@@ -508,10 +554,10 @@ export function LabelList({ lib }: { lib: Library }) {
         </div>
         <ActiveTagChips tags={filter.tags} onRemove={(t) => setFilter({ ...filter, tags: filter.tags.filter((x) => x !== t) })} />
         <div className="flex items-center gap-1">
-          <Button size="sm" variant={view === "folders" ? "secondary" : "ghost"} className="h-7" onClick={() => setView("folders")} aria-pressed={view === "folders"}>
+          <Button size="sm" variant={view === "folders" ? "secondary" : "ghost"} className="h-7 gap-1 px-1.5" onClick={() => setView("folders")} aria-pressed={view === "folders"}>
             <IconFolders /> Folders
           </Button>
-          <Button size="sm" variant={view === "favourites" ? "secondary" : "ghost"} className="h-7" onClick={() => setView("favourites")} aria-pressed={view === "favourites"}>
+          <Button size="sm" variant={view === "favourites" ? "secondary" : "ghost"} className="h-7 gap-1 px-1.5" onClick={() => setView("favourites")} aria-pressed={view === "favourites"}>
             <IconStar /> Favorites
           </Button>
           <LabelFilterButton value={filter} onChange={setFilter} tags={allTags} templates={templateChoices} />
@@ -526,7 +572,7 @@ export function LabelList({ lib }: { lib: Library }) {
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
-              <DropdownMenuItem onSelect={fileByTemplate} disabled={!loose.length}>
+              <DropdownMenuItem onSelect={fileByTemplate} disabled={!canEdit || !loose.length}>
                 <IconFolders /> File loose labels by template ({loose.length})
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => tree.folders.forEach(function openAll(f: TreeFolder) { setFolderOpen(f.path, true); f.folders.forEach(openAll); })}>Expand all</DropdownMenuItem>
@@ -535,42 +581,33 @@ export function LabelList({ lib }: { lib: Library }) {
           </DropdownMenu>
         </div>
       </div>
-      <ScrollArea className="min-h-0 flex-1 px-2">
-        {flat ? (
-          <ul className="space-y-0.5 pb-2">
-            {flat.map((l) => row(l, 0, true))}
-            {!flat.length && <li className="p-3 text-sm text-muted-foreground">{search || filtering ? "No labels match." : "No favorites yet: use ☆ on a label."}</li>}
-          </ul>
-        ) : (
-          <ul className="space-y-0.5 pb-2">
-            {pinnedLabels.length > 0 && (
-              <>
-                <li className="px-2 pt-1 text-xs font-medium text-muted-foreground">Pinned</li>
-                {pinnedLabels.map((l) => row(l, 0, true))}
-                <li className="my-1 border-t" aria-hidden />
-              </>
-            )}
-            {tree.folders.map(folderRow)}
-            {tree.folders.length > 0 && (
-              <li className={cn("mt-1 rounded-md px-2 py-1 text-xs font-medium text-muted-foreground", dropTarget === "" && "bg-primary/10 ring-1 ring-primary")} {...dropProps("")}>
-                Not in a folder
+      <div ref={scroll} className="min-h-0 flex-1 overflow-y-auto px-2">
+        <ul className="relative" style={{ height: virt.getTotalSize() }}>
+          {virt.getVirtualItems().map((v) => {
+            const r = rows[v.index];
+            return (
+              <li key={v.key} ref={virt.measureElement} data-index={v.index} className="absolute top-0 w-full" style={{ transform: `translateY(${v.start}px)` }}>
+                {r.kind === "folder" ? folderRow(r.folder) : r.kind === "label" ? row(r.label, r.depth, r.showFolder, v.index) : (
+                  <div className="px-2 py-1 text-xs text-muted-foreground" style={{ paddingLeft: r.depth * INDENT }}
+                    {...(r.text === "Not in a folder" ? dropProps("") : {})}>
+                    {r.text}
+                  </div>
+                )}
               </li>
-            )}
-            {loose.map((l) => row(l, 0))}
-            {!lib.labels.length && <li className="p-3 text-sm text-muted-foreground">No labels yet.</li>}
-          </ul>
-        )}
-      </ScrollArea>
+            );
+          })}
+        </ul>
+      </div>
       {checked.size > 0 && (
         <div className="flex flex-wrap items-center gap-1.5 border-t bg-muted/50 px-3 py-2 text-sm">
           <span className="mr-auto">{checked.size} selected</span>
-          <Button size="sm" variant="outline" onClick={() => (checkedLabels.forEach((l) => enqueue(l.id)), toast.success(`Added ${checkedLabels.length} to the queue`))}>
+          <Button size="sm" variant="outline" disabled={!canQueue || busy} onClick={() => void addLabels(checkedLabels)}>
             <IconPlus /> Queue
           </Button>
-          <Button size="sm" variant="outline" onClick={() => void moveTo(checkedLabels)}>
+          <Button size="sm" variant="outline" disabled={!canEdit} onClick={() => void moveTo(checkedLabels)}>
             <IconFolderOpen /> Folder
           </Button>
-          <Button size="sm" variant="outline" onClick={() => void tagLabels(checkedLabels)}>
+          <Button size="sm" variant="outline" disabled={!canEdit} onClick={() => void tagLabels(checkedLabels)}>
             <IconTag /> Tag
           </Button>
           <Button size="sm" variant="outline" disabled={busy} onClick={() => void runExport("pdf", checkedLabels.map((label) => ({ label })), "Selected labels")}>
@@ -588,10 +625,10 @@ export function LabelList({ lib }: { lib: Library }) {
         </div>
       )}
       <div className="flex flex-wrap gap-1.5 border-t p-3">
-        <Button size="sm" variant="outline" onClick={() => void newLabel()} title={here ? `New label in ${here}` : "New label"}>
+        <Button disabled={!canEdit} size="sm" variant="outline" onClick={() => void newLabel()} title={here ? `New label in ${here}` : "New label"}>
           <IconPlus /> New label
         </Button>
-        <Button size="sm" variant="outline" onClick={() => fileInput.current?.click()} title="P-touch .lbx, NiimBlue .json, ZPL, labebal template or library files">
+        <Button size="sm" variant="outline" disabled={!canEdit} onClick={() => fileInput.current?.click()} title="P-touch .lbx, NiimBlue .json, ZPL, labebal template or library files">
           <IconUpload /> Import
         </Button>
         <DropdownMenu>

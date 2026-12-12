@@ -78,7 +78,11 @@ export function TemplatesPage() {
 
   const usage = useMemo(() => {
     const m = new Map<string, Label[]>();
-    for (const l of lib?.labels ?? []) m.set(l.templateId, [...(m.get(l.templateId) ?? []), l]);
+    for (const l of lib?.labels ?? []) {
+      const users = m.get(l.templateId);
+      if (users) users.push(l);
+      else m.set(l.templateId, [l]);
+    }
     return m;
   }, [lib]);
   const facts = useMemo(() => new Map((lib?.templates ?? []).map((t) => [t.id, templateFacts(t, !!packOf(lib, "template", t.id), usage.has(t.id))])), [lib, usage]);
@@ -348,16 +352,15 @@ function RenameDialog({ template, onClose }: { template: Template; onClose: () =
   );
 }
 
-function DeleteDialog({ template, labels, onClose }: { template: Template; labels: Label[]; onClose: () => void }) {
+function DeleteDialog({ template, labels: currentLabels, onClose }: { template: Template; labels: Label[]; onClose: () => void }) {
   const del = useDeleteTemplate();
-  const actions = useLibraryActions();
+  const [labels] = useState(currentLabels);
   const [withLabels, setWithLabels] = useState(false);
   const [busy, setBusy] = useState(false);
   const go = async () => {
     setBusy(true);
     try {
-      if (withLabels) for (const l of labels) await actions.deleteLabel(l.id);
-      await del(template.id);
+      await del(template, withLabels ? labels : []);
       toast.success(`Deleted ${template.name}`);
       onClose();
     } catch (e) {
@@ -375,8 +378,12 @@ function DeleteDialog({ template, labels, onClose }: { template: Template; label
         {labels.length > 0 && (
           <div className="space-y-2 rounded-md bg-destructive/10 p-3 text-sm">
             <p>
-              {labels.length} label{labels.length > 1 ? "s use" : " uses"} this template. Without it {labels.length > 1 ? "they" : "it"} can&apos;t be printed.
+              {labels.length} label{labels.length > 1 ? "s use" : " uses"} this template. To keep them, move them to another template first.
             </p>
+            <ul className="max-h-32 overflow-auto">
+              {labels.slice(0, 50).map((label) => <li key={label.id}>{label.name} <code className="text-xs">{label.id}</code></li>)}
+              {labels.length > 50 && <li>And {labels.length - 50} more</li>}
+            </ul>
             <label className="flex items-center gap-2">
               <Checkbox checked={withLabels} onCheckedChange={(v) => setWithLabels(v === true)} /> Also delete {labels.length > 1 ? `these ${labels.length} labels` : "this label"}
             </label>
@@ -386,7 +393,7 @@ function DeleteDialog({ template, labels, onClose }: { template: Template; label
           <Button variant="outline" onClick={onClose}>
             Cancel
           </Button>
-          <Button variant="destructive" disabled={busy} onClick={() => void go()}>
+          <Button variant="destructive" disabled={busy || (labels.length > 0 && !withLabels)} onClick={() => void go()}>
             <IconTrash /> Delete
           </Button>
         </DialogFooter>

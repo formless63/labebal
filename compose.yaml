@@ -8,7 +8,7 @@ services:
     image: labebal:latest
     restart: unless-stopped
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     environment:
       LABEBAL_DATA_DIR: /data/pglite
       # Use a real Postgres instead of the embedded one (see the commented service below):
@@ -16,7 +16,7 @@ services:
     volumes:
       - labebal-data:/data
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/library').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/ready').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
       interval: 30s
       timeout: 5s
       start_period: 30s

@@ -4,7 +4,8 @@ import { Link } from "../../lib/router";
 import { useRouter } from "../../lib/router";
 import { IconCheck, IconInbox, IconTrash, IconX } from "@tabler/icons-react";
 import { toast } from "sonner";
-import { promptDialog } from "../../components/dialogs";
+import { useLabelStore } from "../labels/store";
+import { confirmDialog, promptDialog } from "../../components/dialogs";
 import { Page } from "../../components/app-shell";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
@@ -19,6 +20,7 @@ function What({ r }: { r: PrintRequest }) {
     return (
       <span>
         <strong>{r.labelName ?? r.labelId}</strong>
+        {r.line && <span className="block text-xs">{Object.values(r.line.snapshot?.values ?? {}).slice(0, 6).join(" · ")}</span>}
         {r.templateName && <span className="text-muted-foreground"> · {r.templateName}</span>}
       </span>
     );
@@ -87,9 +89,16 @@ function Row({ r }: { r: PrintRequest }) {
           </Button>
         </>
       ) : (
+        <>
+        {r.line && <Button size="sm" variant="outline" onClick={async () => {
+          if (!r.line || !(await confirmDialog({ title: "Recover approved work?", description: "Check History and other stations first. This request may already have printed.", confirmLabel: "Recover line" }))) return;
+          await useLabelStore.getState().enqueueLine(r.line);
+          router.push("/");
+        }}>Recover ×{r.qty}</Button>}
         <Button size="icon-sm" variant="ghost" title="Remove from the list" onClick={() => remove.mutate(r.id)}>
           <IconTrash />
         </Button>
+        </>
       )}
     </li>
   );

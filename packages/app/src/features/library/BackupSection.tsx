@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { confirmDialog } from "../../components/dialogs";
 import { Button } from "../../components/ui/button";
 import { json } from "../data/api";
+import { RoleGate } from "../auth/me-client";
 import { apiRoot } from "../../lib/base";
 
 interface Status {
@@ -19,6 +20,7 @@ interface Plan {
   plan: { tables: string[]; unknown: string[]; missing: string[]; warnings: string[] };
   manifest: { createdAt: string; tables: { name: string; rows: number }[] };
   restored: Record<string, number>;
+  replaceBlocked: string[];
 }
 
 const fmt = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
@@ -26,6 +28,10 @@ const kb = (n: number) => (n > 1_048_576 ? `${(n / 1_048_576).toFixed(1)} MB` : 
 const pretty = (t: string) => t.replace(/^label_/, "").replace(/_/g, " ");
 
 export function BackupSection() {
+  return <RoleGate need="admin" fallback={<p>Only administrators can manage backups.</p>}><AdminBackups /></RoleGate>;
+}
+
+function AdminBackups() {
   const qc = useQueryClient();
   const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
@@ -37,13 +43,20 @@ export function BackupSection() {
     try {
       const dry = await fetch(url("merge", "&dryRun=1"), { method: "POST", body }).then((r) => json<Plan>(r));
       const rows = dry.manifest.tables.filter((t) => t.rows).map((t) => `${t.rows} ${pretty(t.name)}`).join(", ");
-      const replace = await confirmDialog({
+      const affected = [...dry.plan.tables, ...dry.plan.missing].join(", ");
+      const recovery = "Restored serials pause until an administrator verifies each sequence in Settings → Counters.";
+      const replace = !dry.replaceBlocked.length && await confirmDialog({
         title: `Restore the backup from ${fmt.format(new Date(dry.manifest.createdAt))}?`,
         description: (
           <span className="block space-y-2">
             <span className="block">It holds {rows || "no data"}.</span>
             <span className="block">
-              <b>Replace</b> deletes everything in labebal now and puts the backup back. <b>Merge</b> (Cancel, then choose below) only adds what is missing.
+              <b>Replace</b> clears these tables before loading the archive. Counter definitions and serial floors are retained for recovery.
+            </span>
+            <span className="block max-h-32 overflow-auto break-words text-xs">{affected}</span>
+            <span className="block">{recovery}</span>
+            <span className="block">
+              Cancel to review a merge instead.
             </span>
             {dry.plan.warnings.map((w) => (
               <span key={w} className="block text-amber-600">
@@ -56,7 +69,14 @@ export function BackupSection() {
         destructive: true,
       });
       let mode: "replace" | "merge" | null = replace ? "replace" : null;
-      if (!mode && (await confirmDialog({ title: "Merge the backup instead?", description: "Adds templates, labels, history... that are not in labebal now; nothing is changed or deleted.", confirmLabel: "Merge" }))) mode = "merge";
+      if (!mode && (await confirmDialog({ title: "Merge the backup instead?", description: (
+        <span className="block space-y-2">
+          {!!dry.replaceBlocked.length && <span className="block">Replace blocked by dependent tables {dry.replaceBlocked.join(", ")}.</span>}
+          <span className="block">Adds missing rows and preserves existing rows. {recovery}</span>
+          <span className="block max-h-32 overflow-auto break-words text-xs">{dry.plan.tables.join(", ")}</span>
+          {dry.plan.warnings.map((w) => <span key={w} className="block text-amber-600">{w}</span>)}
+        </span>
+      ), confirmLabel: "Merge" }))) mode = "merge";
       if (!mode) return;
       const r = await fetch(url(mode, mode === "replace" ? "&confirm=replace" : ""), { method: "POST", body }).then((res) => json<Plan>(res));
       const n = Object.values(r.restored).reduce((a, b) => a + b, 0);
@@ -100,7 +120,7 @@ export function BackupSection() {
         <input ref={input} type="file" accept=".zip" hidden onChange={(e) => (e.target.files?.[0] && void restore(e.target.files[0]), (e.target.value = ""))} />
       </div>
       <p className="text-muted-foreground">
-        One zip with every template (and its versions), label, dataset, stock run, print history entry, uploaded image / font / icon and setting.
+        For sharing, use Export as pack. This private archive contains integration credentials. Keep it secure. Includes every template (and its versions), label, dataset, stock run, print history entry, uploaded image / font / icon and setting.
       </p>
       {s && (
         <div className="space-y-2">

@@ -10,6 +10,7 @@
 import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { setAssetBase, setFontBase, setLabelUrlBase } from "@labebal/core";
+import { SessionGate } from "./features/pwa/PwaSetup";
 import { AppShell } from "./components/app-shell";
 import { DialogHost } from "./components/dialogs";
 import { Toaster } from "./components/ui/sonner";
@@ -122,7 +123,7 @@ export function LabebalApp({ basePath, router, chrome = "full", className, servi
   setBasePath(basePath);
   setFontBase(`${apiRoot()}/static`);
   setAssetBase(apiRoot());
-  const [own] = useState(() => new QueryClient({ defaultOptions: { queries: { refetchOnWindowFocus: false } } }));
+  const [own] = useState(() => new QueryClient({ defaultOptions: { queries: { refetchOnWindowFocus: false, networkMode: "offlineFirst" } } }));
   const [portal, setPortal] = useState<HTMLDivElement | null>(null);
   const dark = useDarkClass(colorScheme);
   useEffect(() => {
@@ -133,13 +134,15 @@ export function LabebalApp({ basePath, router, chrome = "full", className, servi
     // Sizing default is an inline style: the prebuilt stylesheet only styles what is inside .labebal.
     <div className={cn("labebal bg-background text-foreground", dark && "dark", className)} style={className ? undefined : { height: chrome === "full" ? "100dvh" : "100%" }}>
       <PortalContainerProvider value={portal}>
-        <LabebalProviders queryClient={queryClient ?? own}>
-          <RouterProvider adapter={router} initialPath={initialPath}>
-            <AppShell chrome={chrome} serviceWorker={serviceWorker}>
-              <Screen />
-            </AppShell>
-          </RouterProvider>
-        </LabebalProviders>
+        <SessionGate serviceWorker={serviceWorker}>
+          <LabebalProviders queryClient={queryClient ?? own}>
+            <RouterProvider adapter={router} initialPath={initialPath}>
+              <AppShell chrome={chrome} serviceWorker={serviceWorker}>
+                <Screen />
+              </AppShell>
+            </RouterProvider>
+          </LabebalProviders>
+        </SessionGate>
       </PortalContainerProvider>
       {/* Dialogs, menus and tooltips render here (see lib/portal.tsx). */}
       <div ref={setPortal} data-labebal-portals="" />

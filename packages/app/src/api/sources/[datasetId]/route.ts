@@ -24,7 +24,11 @@ export async function PUT(req: Request, ctx: Ctx) {
   if (!body.ok) return body.res;
   if (!(await getDatasetMeta(datasetId))) return Response.json({ error: "dataset not found" }, { status: 404 });
   ensureScheduler();
-  return Response.json(await saveSource(datasetId, body.data));
+  try {
+    return Response.json(await saveSource(datasetId, body.data));
+  } catch (e) {
+    return Response.json({ error: (e as Error).message }, { status: 409 });
+  }
 }
 
 /** Unlink (rows stay). */

@@ -25,6 +25,9 @@ import { cn } from "../../lib/utils";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../components/ui/select";
+import { useLocal, writeLocal } from "../station/local";
+import { useOfflineIssue, useReadiness } from "../station/readiness";
+import { StoppedRuns } from "../printers/RunControls";
 import { useCan } from "../auth/me-client";
 import { useLibrary } from "../labels/api";
 import { isInverted, templateOf, usePrintContext } from "../labels/context";
@@ -56,6 +59,7 @@ export function QuickPrint() {
   const { data: lib, error } = useLibrary();
   const params = useSearchParams();
   const router = useRouter();
+  const phone = useLocal("phone");
   const [tab, choose] = useState<Tab>("labels");
   // Boards moved to their own page: keep old /quick?board=<id> links working.
   const oldBoard = params.get("board");
@@ -68,8 +72,13 @@ export function QuickPrint() {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto max-w-2xl space-y-4 p-3 pb-40 sm:p-4">
-          <PrinterCard />
+        <div className="mx-auto max-w-2xl space-y-3 p-3 sm:p-4">
+          <label className="flex items-center gap-2 text-xs text-muted-foreground md:hidden">
+            <input type="checkbox" checked={phone !== "workspace"} onChange={(e) => writeLocal("phone", e.target.checked ? "quick" : "workspace")} />
+            Open Quick print by default on this phone
+          </label>
+          {lib && <PrinterCard lib={lib} selected={!!pick} />}
+          {lib && <StoppedRuns lib={lib} />}
           <div role="tablist" aria-label="What to print" className="grid grid-cols-3 gap-2">
             {(
               [
@@ -86,7 +95,7 @@ export function QuickPrint() {
                   "flex min-h-14 flex-col items-center justify-center gap-0.5 rounded-xl border text-sm font-medium focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none",
                   tab === id ? "border-primary bg-primary text-primary-foreground" : "bg-card hover:bg-muted",
                 )}
-                onClick={() => choose(id)}
+                onClick={() => { choose(id); setPick(null); setCopies(1); }}
               >
                 <Icon className="size-5" aria-hidden /> {name}
               </button>
@@ -106,33 +115,27 @@ export function QuickPrint() {
 
 /* ----------------------------------------------------------- printer card */
 
-function PrinterCard() {
+function PrinterCard({ lib, selected }: { lib: Library; selected: boolean }) {
+  const status = useReadiness(lib, []);
+  const canPrint = useCan("printer");
   const p = usePrinter();
-  const { settings, sizes, size } = usePrintContext();
+  const { settings, sizes, otherSizes, size } = usePrintContext();
   const set = useLabelStore((s) => s.setSettings);
   return (
     <section aria-label="Printer" className="space-y-3 rounded-xl border bg-card p-3">
       <div className="flex items-center gap-3">
-        <span className={cn("size-3 shrink-0 rounded-full", p.connected ? "bg-emerald-500" : "bg-muted-foreground/40")} aria-hidden />
         <div className="min-w-0 flex-1">
-          <p className="truncate font-medium">{p.connected ? shortModel(p.model) : "No printer connected"}</p>
-          <p className="truncate text-sm text-muted-foreground" role="status">
-            {p.status}
-          </p>
+          <p className="truncate font-medium">{p.connected ? shortModel(p.model) : shortModel(settings.printer)}</p>
+          {!selected && <p className="text-xs text-muted-foreground" role="status">{status.message}</p>}
         </div>
-        {p.connected ? (
+        {canPrint && (p.connected ? (
           <Button size="lg" variant="outline" className="h-12 px-4" onClick={() => void printers.remove(p.connection.id)}>
             <IconBluetoothOff /> Disconnect
           </Button>
         ) : (
           <ConnectMenu size="lg" className="h-12 px-4" />
-        )}
+        ))}
       </div>
-      {!p.connected && !p.supported.bluetooth && (
-        <p className="rounded-lg bg-amber-500/10 p-2 text-sm text-amber-800 dark:text-amber-300">
-          This browser can&apos;t talk to Bluetooth printers: use a network printer, or Chrome on Android / Chrome or Edge on a computer.
-        </p>
-      )}
       <div className="flex items-center gap-2">
         <span className="text-sm text-muted-foreground">Label size</span>
         <Select value={size.id} onValueChange={(sizeId) => set({ sizeId })}>
@@ -140,7 +143,7 @@ function PrinterCard() {
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            {sizes.map((z) => (
+            {[...sizes, ...otherSizes].map((z) => (
               <SelectItem key={z.id} value={z.id} className="py-2.5">
                 {z.name}
               </SelectItem>
@@ -161,7 +164,14 @@ const itemClass = (on: boolean) =>
     on ? "border-primary ring-2 ring-primary" : "hover:bg-muted",
   );
 
+function OfflineLabel({ lib, label }: { lib: Library; label: Label }) {
+  const ctx = usePrintContext();
+  const issue = useOfflineIssue(lib, [label], ctx);
+  return <span className="block text-xs text-muted-foreground">{issue ?? "Available offline"}</span>;
+}
+
 function LabelPicker({ lib, selected, onPick }: { lib: Library; selected: string | null; onPick: (l: Label) => void }) {
+  const online = useOnline();
   const [q, setQ] = useState("");
   const shown = useMemo(() => {
     const needle = q.trim().toLowerCase();
@@ -181,6 +191,7 @@ function LabelPicker({ lib, selected, onPick }: { lib: Library; selected: string
               <span className="min-w-0 flex-1">
                 <span className="block truncate font-medium">{l.name}</span>
                 <span className="block truncate text-sm text-muted-foreground">{templateOf(lib, l)?.name ?? "Template missing"}</span>
+                {!online && <OfflineLabel lib={lib} label={l} />}
               </span>
               {selected === l.id && <IconCheck className="size-6 text-primary" aria-hidden />}
             </button>
@@ -248,11 +259,9 @@ function RecentPicker({ selected, onPick }: { selected: string | null; onPick: (
 /* -------------------------------------------------------------- print bar */
 
 function itemsFor(lib: Library, pick: Pick, copies: number): { label: Label; qty: number }[] {
-  const byId = (id: string) => lib.labels.find((l) => l.id === id);
-  const list =
-    pick.kind === "label"
-      ? [{ label: pick.label, qty: 1 }]
-      : (pick.kind === "run" ? pick.run.items : pick.job.items).map((i) => ({ label: byId(i.labelId), qty: i.qty })).filter((i): i is { label: Label; qty: number } => !!i.label);
+  const byId = new Map(lib.labels.map((l) => [l.id, l]));
+  const requested = pick.kind === "label" ? [{ labelId: pick.label.id, qty: 1 }] : pick.kind === "run" ? pick.run.items : pick.job.items;
+  const list = requested.map((i) => ({ label: byId.get(i.labelId), qty: i.qty })).filter((i): i is { label: Label; qty: number } => !!i.label);
   return list.map((i) => ({ ...i, qty: i.qty * copies })).filter((i) => i.qty > 0);
 }
 
@@ -260,13 +269,15 @@ function PrintBar({ lib, pick, copies, setCopies, onClear }: { lib: Library; pic
   const ctx = usePrintContext();
   const p = usePrinter();
   const online = useOnline();
-  const canPrint = useCan("printer");
-  const items = itemsFor(lib, pick, copies);
+  const items = useMemo(() => itemsFor(lib, pick, copies), [lib, pick, copies]);
+  const status = useReadiness(lib, items.map((i) => i.label));
+  const missing = pick.kind === "label" ? !lib.labels.some((l) => l.id === pick.label.id) :
+    (pick.kind === "run" ? pick.run : pick.job).items.filter((i) => i.qty > 0).length !== items.length;
   const total = items.reduce((a, i) => a + i.qty, 0);
-  const title = pick.kind === "label" ? pick.label.name : pick.kind === "run" ? pick.run.name : "Reprint";
-  const single = pick.kind === "label" ? pick.label : undefined;
+  const title = pick.kind === "label" ? items[0]?.label.name ?? pick.label.name : pick.kind === "run" ? pick.run.name : "Print current";
+  const single = pick.kind === "label" ? items[0]?.label : undefined;
   const template = templateOf(lib, single);
-  const source = pick.kind === "label" ? "quick" : pick.kind === "run" ? `run:${pick.run.id}` : "reprint";
+  const source = pick.kind === "label" ? "quick" : pick.kind === "run" ? `run:${pick.run.id}` : `reprint:${pick.job.id}`;
 
   const print = async () => {
     try {
@@ -278,7 +289,7 @@ function PrintBar({ lib, pick, copies, setCopies, onClear }: { lib: Library; pic
   };
 
   return (
-    <div className="fixed inset-x-0 bottom-0 z-20 border-t bg-card/95 shadow-[0_-4px_16px_rgb(0_0_0/0.08)] backdrop-blur" role="region" aria-label="Print">
+    <div className="shrink-0 border-t bg-card/95 shadow-[0_-4px_16px_rgb(0_0_0/0.08)] backdrop-blur" role="region" aria-label="Print">
       <div className="mx-auto max-w-2xl space-y-3 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
         <div className="flex items-start gap-3">
           {single && template ? (
@@ -316,7 +327,7 @@ function PrintBar({ lib, pick, copies, setCopies, onClear }: { lib: Library; pic
               max={999}
               className="h-12 w-16 border-0 text-center text-lg shadow-none"
               value={copies}
-              onChange={(e) => setCopies(Math.min(999, Math.max(1, e.target.valueAsNumber || 1)))}
+              onChange={(e) => setCopies(Math.min(999, Math.max(1, Math.trunc(e.target.valueAsNumber || 1))))}
               aria-label={pick.kind === "label" ? "Copies" : "Times each"}
             />
             <Button variant="ghost" className="size-12 rounded-xl" aria-label="More copies" onClick={() => setCopies(Math.min(999, copies + 1))}>
@@ -325,15 +336,15 @@ function PrintBar({ lib, pick, copies, setCopies, onClear }: { lib: Library; pic
           </div>
           <Button
             className="h-12 flex-1 text-base"
-            disabled={!p.connected || p.busy || !total || !canPrint}
+            disabled={!status.ready || !total || missing}
             onClick={() => void print()}
-            title={!canPrint ? "Your role can't print" : !p.connected ? "Connect the printer first" : undefined}
+            title={status.message}
           >
             <IconPrinter className="size-5" /> {p.busy ? "Printing…" : `Print ${total}`}
           </Button>
         </div>
         {p.busy && p.progress && <progress className="h-2 w-full" max={p.progress.total} value={p.progress.done} aria-label="Print progress" />}
-        {!canPrint && <p className="text-sm text-muted-foreground">You can look, but your role can&apos;t print. Ask an admin for the printer role.</p>}
+        <p role="status" className="text-xs text-muted-foreground">{missing ? "A label is missing. Review the selection." : status.message}</p>
       </div>
     </div>
   );

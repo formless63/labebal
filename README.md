@@ -33,11 +33,12 @@
 ## Run it
 
 ```sh
-docker run -d --name labebal -p 3000:3000 -v labebal-data:/data --restart unless-stopped ghcr.io/formless63/labebal:latest
+docker run -d --name labebal -p 127.0.0.1:3000:3000 -v labebal-data:/data --restart unless-stopped ghcr.io/formless63/labebal:latest
 ```
 
-Then open http://localhost:3000. Printing from other devices needs HTTPS, and
-labebal has no login of its own, so put it behind a reverse proxy:
+Open http://localhost:3000. The example is local only. Everyone has admin
+access by default. For other devices, use an authenticated HTTPS reverse proxy
+and configure roles as described in
 [deploying](https://formless63.github.io/labebal/deploy).
 
 ## Embed it

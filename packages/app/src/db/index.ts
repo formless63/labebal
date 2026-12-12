@@ -23,8 +23,7 @@ export type DB = PgDatabase<PgQueryResultHKT, typeof schema>;
 export const HOST_MIGRATIONS_TABLE = "__labebal_migrations";
 
 /** Apply labebal's migrations to any Drizzle Postgres database (driver independent). */
-export async function migrateDb(db: DB, migrationsTable = HOST_MIGRATIONS_TABLE) {
-  const migrationsFolder = folder();
+export async function migrateDb(db: DB, migrationsTable = HOST_MIGRATIONS_TABLE, migrationsFolder = folder()) {
   const d = db as unknown as { dialect: { migrate: (m: unknown, s: unknown, c: unknown) => Promise<void> }; session: unknown };
   await d.dialect.migrate(readMigrationFiles({ migrationsFolder }), d.session, { migrationsFolder, migrationsTable });
 }

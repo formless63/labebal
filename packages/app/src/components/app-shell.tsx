@@ -1,4 +1,7 @@
 "use client";
+import { useStationPreferences } from "../features/station/preferences";
+import { useStationMetrics } from "../features/station/metrics";
+import { writeLocal } from "../features/station/local";
 import { Suspense } from "react";
 import { Link } from "../lib/router";
 import { usePathname } from "../lib/router";
@@ -22,7 +25,7 @@ import { InboxBadge } from "../features/inbox/InboxBadge";
 import { ScanButton } from "../features/scan/ScanDialog";
 import { UserBadge } from "../features/auth/me-client";
 import { PwaSetup, useOnline } from "../features/pwa/PwaSetup";
-import { usePendingHistory } from "../features/pwa/history-queue";
+import { useHistoryStatus, flushHistoryQueue } from "../features/pwa/history-queue";
 import { PackUpdateNotice } from "../features/packs/UpdateNotice";
 
 /** App navigation. Each entry is owned by one feature folder. */
@@ -47,6 +50,9 @@ function NavLinks({ path }: { path: string | null }) {
       {NAV.map(({ href, label, icon: Icon }) => (
         <Link
           key={href}
+          onClick={() => {
+            if (href === "/" && window.matchMedia("(max-width: 767px)").matches) writeLocal("phone", "workspace");
+          }}
           href={href}
           aria-current={active(href) ? "page" : undefined}
           title={label}
@@ -76,7 +82,7 @@ function ActiveNavLinks() {
 function HeaderPrinter() {
   const quick = usePathname()?.startsWith("/quick");
   return (
-    <div className={cn("min-w-0", quick && "hidden md:block")}>
+    <div className={cn("min-w-0", quick && "hidden")}>
       <PrinterStatus />
     </div>
   );
@@ -85,22 +91,26 @@ function HeaderPrinter() {
 /** Offline and "prints waiting to be recorded" indicator. */
 function ConnectivityBadge() {
   const online = useOnline();
-  const pending = usePendingHistory();
-  if (online && !pending) return null;
+  const { count: pending, error } = useHistoryStatus();
+  if (online && !pending && !error) return null;
   return (
     <span
       role="status"
-      className="flex shrink-0 items-center gap-1 rounded-md bg-amber-500/15 px-2 py-0.5 text-xs text-amber-800 dark:text-amber-300"
-      title={online ? "Sending print history recorded while offline" : "Offline: printing still works; history is sent when you are back online"}
+      className="flex max-w-60 flex-wrap items-center gap-1 rounded-md bg-amber-500/15 px-2 py-0.5 text-xs text-amber-800 dark:text-amber-300"
+      title={error || "Unsent history retries automatically when online"}
     >
       <IconCloudOff className="size-3.5" aria-hidden />
-      {online ? "Syncing" : "Offline"}
-      {pending > 0 && ` · ${pending} print${pending > 1 ? "s" : ""} to record`}
+      {online ? error || "Syncing" : "Offline"}
+      {!online && error && <span>{error}</span>}
+      {pending > 0 && ` · ${pending} unsent`}
+      {online && (pending > 0 || error) && <button type="button" className="underline" onClick={() => void flushHistoryQueue()}>Retry</button>}
     </span>
   );
 }
 
 export function AppShell({ children, chrome = "full", serviceWorker }: { children: React.ReactNode; chrome?: "full" | "embedded"; serviceWorker?: string }) {
+  useStationPreferences();
+  useStationMetrics();
   const full = chrome === "full";
   return (
     <div className="flex h-full flex-col">
@@ -108,7 +118,7 @@ export function AppShell({ children, chrome = "full", serviceWorker }: { childre
         Skip to content
       </a>
       <PwaSetup serviceWorker={serviceWorker} />
-      <header className="flex items-center gap-2 border-b bg-card px-2 py-2 sm:gap-4 sm:px-4">
+      <header className="flex flex-wrap items-center gap-2 border-b bg-card px-2 py-2 sm:gap-4 sm:px-4">
         {full && (
           <div className="flex shrink-0 items-center gap-1.5">
             <Link href="/" className="flex items-center" aria-label="labebal home">

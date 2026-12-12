@@ -2,7 +2,7 @@
  * Label pages (`/l/<id>`): the record a label's QR code opens. Pure helpers
  * shared by the server (server/label-page.ts) and the page; no DB or DOM.
  */
-import { labelIdForRow, type DataRow, type DatasetLink, type Label, type Template } from "@labebal/core";
+import { labelIdForRow, legacyLabelIdForRow, rowIdentity, type DataRow, type DatasetLink, type Label, type Template } from "@labebal/core";
 
 /** Everything the label page shows (GET /api/labels/<id>). */
 export interface LabelPageData {
@@ -83,9 +83,13 @@ export function fieldRows(t: Pick<Template, "fields">, values: Record<string, st
 export const datasetOfLabel = (l: Pick<Label, "tags">) => l.tags?.find((t) => t.startsWith("dataset:"))?.slice("dataset:".length) || undefined;
 
 /** The row whose label id (see `labelIdForRow`) is this label's id. */
-export function rowForLabel(link: DatasetLink, labelId: string, rows: DataRow[]): DataRow | undefined {
-  if (!labelId.startsWith(link.idPrefix)) return undefined;
-  return rows.find((r) => labelIdForRow(link, r) === labelId);
+export function rowForLabel(link: DatasetLink, labelId: string, rows: DataRow[], datasetId = link.idPrefix, origin?: { key: string; namespace: string } | null): DataRow | undefined {
+  const matches = rows.filter((r) => {
+    if (!origin) return labelIdForRow(link, r, datasetId) === labelId || legacyLabelIdForRow(link, r) === labelId;
+    const key = rowIdentity(link, r, datasetId);
+    return key.key === origin.key && key.namespace === origin.namespace;
+  });
+  return matches.length === 1 ? matches[0] : undefined;
 }
 
 /**

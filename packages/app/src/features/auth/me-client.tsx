@@ -1,23 +1,14 @@
 "use client";
 /** The current user (from /api/me) and role checks for the UI. */
-import { useQuery } from "@tanstack/react-query";
+import { useSyncExternalStore } from "react";
 import { IconUserCircle } from "@tabler/icons-react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../../components/ui/tooltip";
 import { OPEN_IDENTITY, ROLE_HELP, roleAtLeast, type Identity, type Role } from "./identity";
-import { apiRoot } from "../../lib/base";
+import { getSession, subscribeScope } from "./session";
 
-export const ME_KEY = ["me"] as const;
-
+const unknown: Identity = { ...OPEN_IDENTITY, role: "viewer" };
 export function useMe(): Identity {
-  const q = useQuery({
-    queryKey: ME_KEY,
-    queryFn: () => fetch(`${apiRoot()}/me`).then((r) => (r.ok ? (r.json() as Promise<Identity>) : OPEN_IDENTITY)),
-    staleTime: 5 * 60_000,
-    retry: false,
-  });
-  // Until known (or when it can't be loaded) behave as before: everything allowed.
-  // The API enforces roles anyway; this only hides controls.
-  return q.data ?? OPEN_IDENTITY;
+  return useSyncExternalStore(subscribeScope, getSession, () => null) ?? unknown;
 }
 
 /** True when the current user has at least this role. */

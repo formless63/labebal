@@ -26,7 +26,7 @@ import { Input } from "../../components/ui/input";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger, SelectValue } from "../../components/ui/select";
 import { Separator } from "../../components/ui/separator";
 import { IconBtn, Tip } from "./controls";
-import type { SaveStatus } from "./hooks";
+import { retryEdit, type SaveStatus } from "./hooks";
 import { alignSelection, canAlign, canDistribute, distributeSelection } from "./ops";
 import { openShortcuts } from "./Shortcuts";
 import { backHref } from "./library";
@@ -188,6 +188,7 @@ function SaveIndicator({ status }: { status: SaveStatus }) {
       {status === "pending" && <span className="size-1.5 rounded-full bg-amber-500" />}
       {status === "error" && <IconAlertTriangle className="size-3.5" />}
       {text}
+      {status === "error" && <button className="underline" onClick={retryEdit}>Retry</button>}
     </span>
   );
 }

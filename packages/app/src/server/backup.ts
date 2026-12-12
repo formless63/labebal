@@ -1,11 +1,10 @@
 /**
- * Full backup / restore of every `label_*` table (generic: tables added later
- * are included automatically), plus scheduled backups to the data volume.
+ * Full backup / restore of the tables declared in our schema, plus scheduled backups to the data volume.
  * File format and checks: `@labebal/core` backup.ts.
  */
 import path from "node:path";
 import { mkdir, readdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
-import { sql } from "drizzle-orm";
+import { getTableName, sql } from "drizzle-orm";
 import {
   BACKUP_FORMAT,
   BACKUP_VERSION,
@@ -21,8 +20,9 @@ import {
   type BackupTable,
   type RestorePlan,
 } from "@labebal/core";
-import { getDb, type DB } from "../db";
-import { env, featureOn } from "./host";
+import * as schema from "../db/schema";
+import { getDb, HOST_MIGRATIONS_TABLE, type DB } from "../db";
+import { env, featureOn, host } from "./host";
 
 type Exec = Pick<DB, "execute">;
 const rowsOf = <T>(r: unknown): T[] => (Array.isArray(r) ? r : ((r as { rows?: T[] }).rows ?? [])) as T[];
@@ -34,21 +34,23 @@ const ident = (name: string) => {
 
 type TableInfo = Omit<BackupTable, "rows">;
 
-/** All `label_*` tables with columns, primary keys and foreign-key dependencies. */
+// Ownership follows the exported Drizzle tables, never names supplied by an archive or host.
+const owned = Object.values(schema).map(getTableName).sort();
+const ownedList = sql.join(owned.map((name) => sql`${name}`), sql`, `);
 async function introspect(db: Exec): Promise<TableInfo[]> {
   const cols = await q(
     db,
     sql`select c.table_name as t, c.column_name as c, c.udt_name as type
         from information_schema.columns c
         join information_schema.tables tb on tb.table_name = c.table_name and tb.table_schema = c.table_schema
-        where c.table_schema = current_schema() and tb.table_type = 'BASE TABLE' and c.table_name like 'label\\_%'
+        where c.table_schema = current_schema() and tb.table_type = 'BASE TABLE' and c.table_name in (${ownedList})
         order by c.table_name, c.ordinal_position`,
   );
   const pks = await q(
     db,
     sql`select tc.table_name as t, kcu.column_name as c
         from information_schema.table_constraints tc
-        join information_schema.key_column_usage kcu on kcu.constraint_name = tc.constraint_name and kcu.table_schema = tc.table_schema
+        join information_schema.key_column_usage kcu on kcu.constraint_name = tc.constraint_name and kcu.table_schema = tc.table_schema and kcu.table_name = tc.table_name
         where tc.constraint_type = 'PRIMARY KEY' and tc.table_schema = current_schema()
         order by kcu.ordinal_position`,
   );
@@ -67,20 +69,20 @@ async function introspect(db: Exec): Promise<TableInfo[]> {
   }
   for (const r of pks) tables.get(String(r.t))?.primaryKey.push(String(r.c));
   for (const r of fks) tables.get(String(r.t))?.dependsOn.push(String(r.ref));
+  if (tables.size !== owned.length) throw new Error("Incomplete database. Run migrations before using backups.");
   return [...tables.values()];
 }
 
 /** Applied Drizzle migrations (schema version). */
 async function migrations(db: Exec): Promise<BackupManifest["schema"]> {
-  try {
-    const [r] = await q(db, sql`select count(*)::int as n, max(created_at)::text as last from drizzle.__drizzle_migrations`);
-    return { migrations: Number(r?.n ?? 0), ...(r?.last ? { lastMigrationAt: Number(r.last) } : {}) };
-  } catch {
-    return { migrations: 0 };
-  }
+  const table = host().db ? HOST_MIGRATIONS_TABLE : "__drizzle_migrations";
+  const [exists] = await q(db, sql`select to_regclass(${"drizzle." + table}) as migration_table`);
+  if (!exists.migration_table) return { migrations: 0 }; // host-managed schema
+  const [r] = await q(db, sql`select count(*)::int as n, max(created_at)::text as last from drizzle.${ident(table)}`);
+  return { migrations: Number(r.n), ...(r.last ? { lastMigrationAt: Number(r.last) } : {}) };
 }
 
-/** Snapshot every label_* table. */
+/** Snapshot only owned tables, including no rows from inherited host tables. */
 export async function createBackup(reason = "manual"): Promise<{ zip: Uint8Array; manifest: BackupManifest }> {
   const db = await getDb();
   const { rows, manifest } = await db.transaction(async (tx) => {
@@ -89,7 +91,7 @@ export async function createBackup(reason = "manual"): Promise<{ zip: Uint8Array
     for (const t of infos) {
       const blobs = t.columns.filter((c) => c.type === "bytea").map((c) => c.name);
       const order = t.primaryKey.length ? sql.join(t.primaryKey.map(ident), sql`, `) : sql`1`;
-      const [r] = await q(tx, sql`select coalesce(json_agg(x), '[]'::json)::text as data from (select * from ${ident(t.name)} order by ${order}) x`);
+      const [r] = await q(tx, sql`select coalesce(json_agg(x), '[]'::json)::text as data from (select * from only ${ident(t.name)} order by ${order}) x`);
       const list = JSON.parse(String(r.data)) as BackupRow[];
       for (const row of list) for (const b of blobs) if (typeof row[b] === "string") row[b] = hexToBytes(row[b] as string);
       rows[t.name] = list;
@@ -104,7 +106,7 @@ export async function createBackup(reason = "manual"): Promise<{ zip: Uint8Array
       reason,
     };
     return { rows, manifest };
-  });
+  }, { isolationLevel: "repeatable read" });
   return { zip: await writeBackupZip({ manifest, rows }), manifest };
 }
 
@@ -116,13 +118,14 @@ export interface RestoreResult {
   /** Rows written per table (merge: only new rows). */
   restored: Record<string, number>;
   dryRun: boolean;
+  replaceBlocked: string[];
 }
 
 const BATCH = 500;
 
 /**
  * Restore a backup zip.
- * - replace: empties every label_* table, then loads the backup.
+ * - replace: empties owned tables only, retaining serial floors for reconciliation.
  * - merge: adds rows whose primary key (or other unique key) is not there yet; existing rows are kept.
  * `dryRun` only checks the file and returns the plan (row counts per table).
  */
@@ -132,13 +135,47 @@ export async function restoreBackup(bytes: Uint8Array, mode: RestoreMode, dryRun
   const infos = await introspect(db);
   const current = Object.fromEntries(infos.map((t) => [t.name, t.columns.map((c) => c.name)]));
   const plan = planRestore(data.manifest, { tables: current, migrations: (await migrations(db)).migrations });
+  if (!plan.tables.length) throw new Error("No application tables found in this backup.");
+  // Give admins an actionable preview. RESTRICT also enforces this if a new FK appears later.
+  const external = await q(db, sql`
+    select distinct fk.conrelid::regclass::text as dependent
+    from pg_constraint fk
+    join pg_class target on target.oid = fk.confrelid
+    join pg_class source on source.oid = fk.conrelid
+    where fk.contype = 'f' and target.relnamespace = current_schema()::regnamespace
+      and target.relname in (${ownedList})
+      and (source.relnamespace <> target.relnamespace or source.relname not in (${ownedList}))`);
+  const replaceBlocked = external.map((r) => String(r.dependent));
+  if (mode === "replace" && replaceBlocked.length)
+    throw new Error(`Replace blocked by dependent tables: ${replaceBlocked.join(", ")}. Use merge instead.`);
   const restored: Record<string, number> = {};
   if (dryRun) {
     for (const t of plan.tables) restored[t] = data.rows[t]?.length ?? 0;
-    return { plan, manifest: data.manifest, restored, dryRun };
+    return { plan, manifest: data.manifest, restored, dryRun, replaceBlocked };
   }
   await db.transaction(async (tx) => {
-    if (mode === "replace" && infos.length) await tx.execute(sql`truncate ${sql.join(infos.map((t) => ident(t.name)), sql`, `)} cascade`);
+    // Serialize allocation with both restore modes. Even an old archive cannot rewind
+    // a range reserved after the snapshot or forget a newer scope.
+    const tables = sql.join(owned.map((name) => sql`only ${ident(name)}`), sql`, `);
+    await tx.execute(sql`lock table ${tables} in access exclusive mode`);
+    const priorDefs = mode === "replace" ? await tx.select().from(schema.counters) : [];
+    const floors = new Map<string, { counterId: string; scopeKey: string; next: number }>();
+    function remember(row: BackupRow, next: number, existing = false) {
+      const counterId = String(row.counter_id);
+      const scopeKey = String(row.scope_key);
+      const key = JSON.stringify([counterId, scopeKey]);
+      const old = floors.get(key);
+      if (existing && mode === "merge" && !old) return;
+      floors.set(key, { counterId, scopeKey, next: Math.max(next, old?.next ?? next) });
+    }
+    for (const row of data.rows.label_counter_values ?? []) remember(row, Number(row.next));
+    for (const row of data.rows.label_counter_log ?? []) remember(row, Number(row.last) + 1);
+    for (const row of await q(tx, sql`
+      select counter_id, scope_key, next from label_counter_values
+      union all
+      select counter_id, scope_key, max(last) + 1 as next from label_counter_log group by counter_id, scope_key`))
+      remember(row, Number(row.next), true);
+    if (mode === "replace") await tx.execute(sql`truncate ${tables} restrict`);
     for (const name of plan.tables) {
       const info = infos.find((t) => t.name === name)!;
       const backupCols = new Set(data.manifest.tables.find((t) => t.name === name)!.columns.map((c) => c.name));
@@ -160,8 +197,16 @@ export async function restoreBackup(bytes: Uint8Array, mode: RestoreMode, dryRun
       }
       restored[name] = n;
     }
+    for (let i = 0; i < priorDefs.length; i += BATCH)
+      await tx.insert(schema.counters).values(priorDefs.slice(i, i + BATCH)).onConflictDoNothing();
+    const paused = [...floors.values()].map((v) => ({ ...v, recovery: "paused" as const }));
+    for (let i = 0; i < paused.length; i += BATCH)
+      await tx.insert(schema.counterValues).values(paused.slice(i, i + BATCH)).onConflictDoUpdate({
+        target: [schema.counterValues.counterId, schema.counterValues.scopeKey],
+        set: { next: sql`excluded.next`, recovery: "paused", updatedAt: new Date() },
+      });
   });
-  return { plan, manifest: data.manifest, restored, dryRun };
+  return { plan, manifest: data.manifest, restored, dryRun, replaceBlocked };
 }
 
 /* ------------------------------------------------------------ scheduled backups */
@@ -227,30 +272,22 @@ export async function saveBackupToDisk(reason = "scheduled"): Promise<StoredBack
   return { name, size: zip.length, createdAt: new Date().toISOString() };
 }
 
-const g = globalThis as unknown as { __labebalBackupTimer?: ReturnType<typeof setInterval>; __labebalBackupLast?: { at: string; ok: boolean; message: string } };
+const g = globalThis as unknown as { __labebalBackupLast?: { at: string; ok: boolean; message: string } };
 
 export const lastScheduledBackup = () => g.__labebalBackupLast ?? null;
 
-/** Start the in-process schedule (idempotent). Called from instrumentation.ts when the server starts. */
-export function startBackupSchedule() {
+/** One due check, shared by the host job runner and the in-process timer. */
+export async function runDueBackup() {
   if (!featureOn("backups")) return;
   const { intervalHours } = backupSchedule();
-  if (!intervalHours || g.__labebalBackupTimer) return;
-  const every = intervalHours * 3_600_000;
-  const run = async () => {
-    try {
-      const b = await saveBackupToDisk("scheduled");
-      g.__labebalBackupLast = { at: new Date().toISOString(), ok: true, message: b.name };
-    } catch (e) {
-      g.__labebalBackupLast = { at: new Date().toISOString(), ok: false, message: String((e as Error).message ?? e) };
-      console.error("scheduled backup failed", e);
-    }
-  };
-  // First check shortly after start: back up now if the newest backup is older than the interval.
-  setTimeout(async () => {
-    const [newest] = await listStoredBackups();
-    if (!newest || Date.now() - Date.parse(newest.createdAt) >= every) await run();
-  }, 30_000).unref?.();
-  g.__labebalBackupTimer = setInterval(run, every);
-  g.__labebalBackupTimer.unref?.();
+  if (!intervalHours) return;
+  try {
+    const newest = (await listStoredBackups()).reduce((last, file) => Math.max(last, Date.parse(file.createdAt)), 0);
+    if (Date.now() - newest < intervalHours * 3_600_000) return;
+    const b = await saveBackupToDisk("scheduled");
+    g.__labebalBackupLast = { at: new Date().toISOString(), ok: true, message: b.name };
+  } catch (e) {
+    g.__labebalBackupLast = { at: new Date().toISOString(), ok: false, message: String((e as Error).message ?? e) };
+    console.error("scheduled backup failed", e);
+  }
 }

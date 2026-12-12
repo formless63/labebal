@@ -1,4 +1,4 @@
-import { counterDefSchema, listCounters, saveCounter } from "../../server/counters";
+import { counterResponse, counterDefSchema, listCounters, saveCounter } from "../../server/counters";
 import { parseBody } from "../../server/validate";
 import { requireRole } from "../../server/identity";
 
@@ -13,5 +13,5 @@ export async function POST(req: Request) {
   if (denied) return denied;
   const body = await parseBody(req, counterDefSchema);
   if (!body.ok) return body.res;
-  return Response.json(await saveCounter(body.data), { status: 201 });
+  return counterResponse(async () => Response.json(await saveCounter(body.data), { status: 201 }));
 }

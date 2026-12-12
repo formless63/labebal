@@ -264,7 +264,7 @@ export async function openSerialLink(port: SerialPortLike): Promise<ByteLink> {
 
 /* ------------------------------------------------------------ printer */
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
 
 /** A Brother P-touch printer (PT-D610BT) as a LabelPrinter. */
 export class BrotherPtPrinter extends ChunkedPrinter {
@@ -362,6 +362,7 @@ export class BrotherPtPrinter extends ChunkedPrinter {
       for (let c = 0; c < job.qty; c++) {
         if (control.cancelled) return;
         link.drain();
+        control.sentInChunk = done + 1;
         await link.write(bytes);
         // Printing takes about 20 mm per second; then the printer sends "printing completed" (or an error).
         const lengthMm = bits.width / (180 / 25.4);
@@ -376,7 +377,7 @@ export class BrotherPtPrinter extends ChunkedPrinter {
             break;
           }
         }
-        if (!finished) await sleep(300);
+        if (!finished) throw new Error("No completion response from the printer. Check the last legible label.");
         done++;
         report(Math.min(done, countLabels(chunk)));
       }

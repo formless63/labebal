@@ -4,7 +4,7 @@ import { parseBody } from "../../../server/validate";
 import { sourceSchema } from "../../../server/validate-integrations";
 import { requireRole } from "../../../server/identity";
 
-const previewSchema = sourceSchema.extend({ datasetId: z.string().max(200).optional() });
+const previewSchema = sourceSchema.extend({ review: z.boolean().optional(), datasetId: z.string().max(200).optional() });
 
 /** Fetch a source configuration without saving: `{ total, columns, sample, warnings }`. `datasetId` reuses its stored header value. */
 export async function POST(req: Request) {
@@ -12,9 +12,9 @@ export async function POST(req: Request) {
   if (denied) return denied;
   const body = await parseBody(req, previewSchema);
   if (!body.ok) return body.res;
-  const { datasetId, ...cfg } = body.data;
+  const { datasetId, review, ...cfg } = body.data;
   try {
-    return Response.json(await previewSource(cfg, datasetId));
+    return Response.json(await previewSource(cfg, datasetId, review));
   } catch (e) {
     return Response.json({ error: (e as Error).message }, { status: 502 });
   }

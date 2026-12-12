@@ -571,7 +571,7 @@ export const applyFilters = (v: string, chain: string | undefined) => {
 };
 
 /** `{{key}}`, `{{token:arg}}`, `{{date+30d:arg}}`, each optionally followed by `|filter[:arg]` chains. */
-const PLACEHOLDER = /\{\{\s*([\w+-]+)(?::([^}|]*))?((?:\|[^}|]*)*)\s*\}\}/g;
+export const PLACEHOLDER = /\{\{\s*([\w+-]+)(?::([^}|]*))?((?:\|[^}|]*)*)\s*\}\}/g;
 
 export const fillPlaceholders = (text: string, values: Record<string, string>, ctx: RenderContext = {}) =>
   text.replace(PLACEHOLDER, (_, k: string, arg: string | undefined, chain: string | undefined) =>

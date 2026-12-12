@@ -27,7 +27,7 @@ export async function sheetToTable(wb: WorkBook, sheet: string): Promise<ParsedT
   const ws = wb.Sheets[sheet];
   if (!ws) return { columns: [], rows: [], warnings: [`No sheet "${sheet}"`] };
   // Formatted text (what the cell shows), so dates / leading zeros look like in Excel.
-  const csv = XLSX.utils.sheet_to_csv(ws, { blankrows: false, strip: true });
+  const csv = XLSX.utils.sheet_to_csv(ws, { blankrows: false, strip: false });
   return parseTable(csv, { delimiter: "," });
 }
 

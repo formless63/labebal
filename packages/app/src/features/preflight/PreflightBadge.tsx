@@ -4,6 +4,7 @@ import { IconAlertTriangle, IconCircleCheck, IconCircleX, IconInfoCircle } from 
 import { preflightSummary, type Label, type PreflightIssue, type PreflightSeverity, type Template } from "@labebal/core";
 import { Popover, PopoverContent, PopoverTrigger } from "../../components/ui/popover";
 import { cn } from "../../lib/utils";
+import type { PrintContext } from "../labels/print";
 import { useLabelPreflight } from "./use-preflight";
 
 export const SEVERITY: Record<PreflightSeverity, { icon: typeof IconAlertTriangle; className: string; word: [string, string] }> = {
@@ -80,8 +81,8 @@ export function IssuesBadge({ issues, className }: { issues: PreflightIssue[]; c
 }
 
 /** Preflight badge for a library label at the current print settings (print queue rows). */
-export function PreflightBadge({ template, label, className }: { template: Template | undefined; label: Label | undefined; className?: string }) {
-  const issues = useLabelPreflight(template, label);
+export function PreflightBadge({ template, label, className, context }: { context?: PrintContext; template: Template | undefined; label: Label | undefined; className?: string }) {
+  const issues = useLabelPreflight(template, label, context);
   return issues ? <IssuesBadge issues={issues} className={className} /> : null;
 }
 

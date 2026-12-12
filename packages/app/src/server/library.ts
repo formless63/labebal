@@ -24,7 +24,7 @@ import { snapshotOnSave } from "./versions";
 import { getParts, importParts } from "./parts";
 import type { LibraryWithPacks } from "../features/packs/types";
 
-export const toLabel = (r: typeof labels.$inferSelect): Label => ({
+export const toLabel = (r: Pick<typeof labels.$inferSelect, "id" | "name" | "templateId" | "values" | "overrides" | "tags" | "invert">): Label => ({
   id: r.id,
   templateId: r.templateId,
   name: r.name,

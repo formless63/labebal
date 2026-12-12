@@ -15,6 +15,8 @@ import { Label } from "../../components/ui/label";
 import { Switch } from "../../components/ui/switch";
 import { LIBRARY_KEY } from "../labels/api";
 import { invalidateRows, json, send } from "./api";
+import type { ChangeReview } from "../../server/datasets";
+import { ReviewChanges } from "./ChangeReview";
 import { Hint, Pick } from "./ui";
 import { apiRoot } from "../../lib/base";
 
@@ -55,6 +57,7 @@ export interface SyncResult {
 }
 
 interface Preview {
+  review?: ChangeReview;
   total: number;
   columns: string[];
   sample: Record<string, string>[];
@@ -73,7 +76,6 @@ interface Draft {
   rowsPath: string;
   fields: { column: string; path: string }[];
   keyColumn?: string;
-  mode: "upsert" | "replace";
   applyLabels: boolean;
   interval: string;
 }
@@ -87,10 +89,9 @@ const toDraft = (s: SourceInfo | null | undefined, keyColumn?: string): Draft =>
   headerName: s?.headerName ?? "",
   rowsPath: s?.rowsPath ?? "",
   fields: s?.fields ?? [],
-  keyColumn: s?.keyColumn ?? keyColumn,
-  mode: s?.mode ?? "upsert",
+  keyColumn: s ? s.keyColumn ?? undefined : keyColumn,
   applyLabels: s?.applyLabels ?? false,
-  interval: s?.intervalMinutes ? String(s.intervalMinutes) : "",
+  interval: s?.keyColumn && s.intervalMinutes ? String(s.intervalMinutes) : "",
 });
 
 const toBody = (d: Draft) => ({
@@ -101,7 +102,7 @@ const toBody = (d: Draft) => ({
   rowsPath: d.rowsPath.trim() || null,
   fields: d.kind === "json" ? d.fields.filter((f) => f.column.trim() && f.path.trim()) : [],
   keyColumn: d.keyColumn ?? null,
-  mode: d.keyColumn ? d.mode : "replace",
+  mode: d.keyColumn ? "upsert" : "replace",
   applyLabels: d.applyLabels,
   intervalMinutes: Number(d.interval) > 0 ? Number(d.interval) : null,
 });
@@ -121,7 +122,7 @@ const ago = (iso: string) => {
   return s < 60 ? "just now" : s < 3600 ? `${Math.round(s / 60)} min ago` : s < 86400 ? `${Math.round(s / 3600)} h ago` : new Date(iso).toLocaleString();
 };
 
-export function SourcePanel({ dataset, onColumnsAdded }: { dataset: { id: string; columns: DataColumn[]; link?: { keyColumn?: string } }; onColumnsAdded: (columns: DataColumn[]) => void }) {
+export function SourcePanel({ dataset, onColumnsAdded, flush }: { flush: () => Promise<void>; dataset: { id: string; columns: DataColumn[]; link?: { keyColumn?: string } }; onColumnsAdded: (columns: DataColumn[]) => void }) {
   const qc = useQueryClient();
   const src = useQuery({
     queryKey: sourceKey(dataset.id),
@@ -132,7 +133,10 @@ export function SourcePanel({ dataset, onColumnsAdded }: { dataset: { id: string
   const [draft, setDraft] = useState<Draft>(() => toDraft(undefined, keyName));
   const [loadedFor, setLoadedFor] = useState<string | null>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
-  const set = (p: Partial<Draft>) => setDraft((d) => ({ ...d, ...p }));
+  const set = (p: Partial<Draft>) => {
+    setPreview(null);
+    setDraft((d) => ({ ...d, ...p }));
+  };
 
   // Load the stored config once it arrives (state adjusted during render, not in an effect).
   if (src.isSuccess && loadedFor !== dataset.id) {
@@ -148,11 +152,14 @@ export function SourcePanel({ dataset, onColumnsAdded }: { dataset: { id: string
     },
   });
   const sync = useMutation({
-    mutationFn: () => send(`${base(dataset.id)}/sync`, "POST").then((r) => json<SyncResult>(r)),
+    mutationFn: (token: string) => send(`${base(dataset.id)}/sync`, "POST", { token }).then((r) => json<SyncResult>(r)),
     onSettled: () => void qc.invalidateQueries({ queryKey: sourceKey(dataset.id) }),
   });
   const test = useMutation({
-    mutationFn: () => send(`${apiRoot()}/sources/preview`, "POST", { ...toBody(draft), datasetId: dataset.id }).then((r) => json<Preview>(r)),
+    mutationFn: async (review: boolean) => {
+      await flush();
+      return send(`${apiRoot()}/sources/preview`, "POST", { ...toBody(draft), datasetId: dataset.id, review }).then((r) => json<Preview>(r));
+    },
     onSuccess: setPreview,
     onError: (e) => {
       setPreview(null);
@@ -161,9 +168,13 @@ export function SourcePanel({ dataset, onColumnsAdded }: { dataset: { id: string
   });
 
   async function saveAndSync() {
+    const token = preview?.review?.conflicts ? undefined : preview?.review?.token;
+    if (!token) return test.mutate(true);
+    setPreview(null);
     try {
+      await flush();
       await save.mutateAsync();
-      const r = await sync.mutateAsync();
+      const r = await sync.mutateAsync(token);
       if (r.ok) {
         toast.success("Synced", { description: summarizeSync(r) });
         if (r.newColumns?.length) onColumnsAdded(r.newColumns);
@@ -186,13 +197,13 @@ export function SourcePanel({ dataset, onColumnsAdded }: { dataset: { id: string
 
   const s = src.data;
   const cols = preview?.columns ?? dataset.columns.map((c) => c.name);
-  const busy = save.isPending || sync.isPending;
+  const busy = src.isLoading || save.isPending || sync.isPending || test.isPending;
   const canSave = /^https?:\/\/.+/i.test(draft.url.trim());
 
   return (
     <div className="max-w-3xl space-y-5">
       <Hint>
-        Keep this table in step with a spreadsheet or another system. The server fetches the source (on &quot;Sync now&quot; or on a schedule) and updates rows by
+        Keep this table in step with a spreadsheet or another system. The server fetches the source (on review or on a schedule) and updates rows by
         the key column. Changes you make here to synced columns are overwritten on the next sync.
       </Hint>
 
@@ -206,10 +217,10 @@ export function SourcePanel({ dataset, onColumnsAdded }: { dataset: { id: string
               {s.syncing ? " · syncing…" : ""}
             </span>
             <div className="ml-auto flex gap-2">
-              <Button size="sm" disabled={busy} onClick={saveAndSync}>
-                <IconRefresh className={sync.isPending ? "animate-spin" : undefined} /> Sync now
+              <Button size="sm" disabled={busy || !canSave} onClick={saveAndSync}>
+                <IconRefresh className={sync.isPending ? "animate-spin" : undefined} /> {preview?.review && !preview.review.conflicts ? (draft.keyColumn ? "Apply sync" : "Replace all rows") : "Review sync"}
               </Button>
-              <Button size="sm" variant="ghost" onClick={unlink} title="Unlink">
+              <Button size="sm" variant="ghost" disabled={busy} onClick={unlink} title="Unlink">
                 <IconLinkOff />
               </Button>
             </div>
@@ -219,7 +230,7 @@ export function SourcePanel({ dataset, onColumnsAdded }: { dataset: { id: string
         </div>
       )}
 
-      <div className="grid gap-4 sm:grid-cols-[160px_1fr]">
+      <fieldset disabled={busy} className="grid gap-4 sm:grid-cols-[160px_1fr]">
         <Label className="pt-2">Source</Label>
         <Pick
           value={draft.kind}
@@ -303,14 +314,14 @@ export function SourcePanel({ dataset, onColumnsAdded }: { dataset: { id: string
         <div className="space-y-1">
           <Pick
             value={draft.keyColumn}
-            onChange={(v) => set({ keyColumn: v })}
+            onChange={(v) => set({ keyColumn: v, interval: v ? draft.interval : "" })}
             none="No key: replace all rows on every sync"
             options={[...new Set([...cols, ...(draft.keyColumn ? [draft.keyColumn] : [])])].map((c) => ({ value: c, label: c }))}
             className="w-72"
             aria-label="Key column"
           />
           <Hint className="text-xs">
-            {draft.keyColumn ? "Rows with the same key are updated, new keys are added; rows missing from the source stay." : "Row ids change on every sync."}
+            {draft.keyColumn ? "Rows with the same key are updated, new keys are added; rows missing from the source stay." : "Manual review required. Replacing all rows gives them new IDs. Choose a key to schedule a sync."}
           </Hint>
         </div>
 
@@ -318,7 +329,7 @@ export function SourcePanel({ dataset, onColumnsAdded }: { dataset: { id: string
           Sync every
         </Label>
         <div className="flex items-center gap-2">
-          <Input id="src-interval" type="number" min={0} className="w-24" value={draft.interval} onChange={(e) => set({ interval: e.target.value })} placeholder="off" />
+          <Input id="src-interval" disabled={!draft.keyColumn} type="number" min={0} className="w-24" value={draft.interval} onChange={(e) => set({ interval: e.target.value })} placeholder="off" />
           <span className="text-sm text-muted-foreground">minutes (min. 5; only while the server runs)</span>
         </div>
 
@@ -326,14 +337,14 @@ export function SourcePanel({ dataset, onColumnsAdded }: { dataset: { id: string
         <label className="flex items-center gap-2 text-sm">
           <Switch checked={draft.applyLabels} onCheckedChange={(v) => set({ applyLabels: v })} /> Create / update the labels (needs a label design)
         </label>
-      </div>
+      </fieldset>
 
       <div className="flex flex-wrap gap-2">
-        <Button variant="outline" disabled={!canSave || test.isPending} onClick={() => test.mutate()}>
+        <Button variant="outline" disabled={busy || !draft.url} onClick={() => test.mutate(false)}>
           <IconEye /> Test
         </Button>
         <Button disabled={!canSave || busy} onClick={saveAndSync}>
-          <IconCloudDownload /> {s ? "Save and sync" : "Link and sync"}
+          <IconCloudDownload /> {preview?.review && !preview.review.conflicts ? (draft.keyColumn ? "Apply sync" : "Replace all rows") : "Review sync"}
         </Button>
         <Button
           variant="ghost"
@@ -351,6 +362,7 @@ export function SourcePanel({ dataset, onColumnsAdded }: { dataset: { id: string
 
       {preview && (
         <div className="space-y-2 rounded-lg border p-3">
+          {preview.review && <ReviewChanges review={preview.review} />}
           <div className="text-sm">
             <strong>{preview.total}</strong> rows{preview.truncated ? " (first 50,000 used)" : ""}, columns: {preview.columns.join(", ") || "none"}
           </div>

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { countersUsed, needsPerCopyRender } from "../src/tokens";
 import { layout, type TextMeasurer } from "../src/layout";
 import type { FrameNode, TableNode, Template } from "../src/schema";
 import { addTableColumn, addTableRow, cellAt, cellBox, cellNode, isHeaderCell, lineShown, removeTableColumn, removeTableRow, setTableCell, tableGrid, tableTracks } from "../src/table";
@@ -38,6 +39,16 @@ describe("table in layout", () => {
   const tpl = (n: TableNode, design = { w: 40, h: 12 }): Template => ({
     id: "t", name: "t", schema: 2, design, fields: [{ key: "p", label: "Pin", type: "text", default: "20" }],
     root: { id: "root", type: "frame", layout: "row", w: { kind: "fill" }, h: { kind: "fill" }, children: [n] } as FrameNode,
+  });
+
+  it("discovers the only counter in a cell before reserving and rendering each copy", () => {
+    const template = tpl(table({ cells: [["{{counter:box}}"]] }));
+    expect([...countersUsed(template)]).toEqual(["box"]);
+    expect(needsPerCopyRender(template)).toBe(true);
+    const copies = [41, 42, 43].map((n) => layout({
+      template, width: 40, height: 12, measurer: fake, context: { counters: { box: { n } } },
+    }).byId.get("tb")!.table!.cells[0][0].text);
+    expect(copies).toEqual(["41", "42", "43"]);
   });
 
   it("resolves fields in cells and measures hug columns", () => {

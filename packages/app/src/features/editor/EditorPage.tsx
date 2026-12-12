@@ -71,6 +71,7 @@ function Editor() {
   const sizeId = useEditorView((s) => s.sizeId);
   const settings = useLabelStore((s) => s.settings);
   const status = useAutosave();
+  const renaming = useEditor((s) => s.renaming);
   useEditorShortcuts();
   const mode = useEditor((s) => s.mode);
   const isComponent = mode.kind === "component";
@@ -100,7 +101,7 @@ function Editor() {
   };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div inert={renaming} aria-busy={renaming} className="flex min-h-0 flex-1 flex-col">
       <ShortcutsDialog />
       <EditorToolbar status={status} labels={labels} />
       {isComponent && <ComponentBanner />}

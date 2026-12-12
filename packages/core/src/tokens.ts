@@ -22,9 +22,10 @@
  * A template field with the same name (and no `:arg`) always wins.
  * Without a print context (previews) seq/copy/copies/counters render as 1.
  */
+import { visitBindings, visitOverrides } from "./bindings";
 import { formatCounter } from "./counters";
 import { resolveTemplate } from "./parts";
-import { BOUND_PROPS, FILTERS, fillPlaceholders, setTokenResolver, walk, type Label, type LabelNode, type RenderContext, type Template } from "./schema";
+import { PLACEHOLDER, FILTERS, fillPlaceholders, setTokenResolver, type Label, type RenderContext, type Template } from "./schema";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const MONTHS_LONG = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
@@ -326,50 +327,35 @@ Object.assign(FILTERS, {
 
 /* ------------------------------------------------------------ token usage */
 
-function scanBound(template: Template, label: Pick<Label, "overrides"> | undefined, scan: (s: string) => void) {
-  const t = resolveTemplate(template);
-  const visit = (p: Partial<LabelNode>) =>
-    Object.values(BOUND_PROPS).forEach((k) => {
-      const s = (p as Record<string, unknown>)[k];
-      if (typeof s === "string") scan(s);
-    });
-  walk(t.root, (n) => visit(n));
-  for (const v of t.variants ?? []) Object.values(v.patches).forEach(visit);
-  Object.values(label?.overrides ?? {}).forEach(visit);
-}
-
-/** Names of all `{{token}}` placeholders used by a template (+ label overrides). */
-export function tokensUsed(t: Template, label?: Pick<Label, "overrides">): Set<string> {
-  const out = new Set<string>();
-  scanBound(t, label, (s) => {
-    for (const m of s.matchAll(/\{\{\s*([\w-]+)/g)) out.add(m[1]);
-  });
-  return out;
-}
-
-/** Persistent counter ids used as `{{counter:id...}}` (lower-case; `Template.seqCounter` is separate). */
-export function countersUsed(t: Template, label?: Pick<Label, "overrides">): Set<string> {
-  const out = new Set<string>();
-  if (t.fields.some((f) => f.key === "counter")) return out;
-  scanBound(t, label, (s) => {
-    for (const m of s.matchAll(/\{\{\s*counter\s*:\s*([\w-]+)/g)) out.add(m[1].toLowerCase());
-  });
-  return out;
-}
-
-/**
- * Whether each printed copy needs its own render ({{seq}}, {{copy}} or a
- * {{counter:...}} used and not shadowed by a template field of the same name).
- */
-export function needsPerCopyRender(t: Template, label?: Pick<Label, "overrides">): boolean {
-  const used = tokensUsed(t, label);
+function usage(t: Template, label?: Pick<Label, "overrides">) {
   const fields = new Set(t.fields.map((f) => f.key));
-  return (["seq", "copy", "counter"] as const).some((k) => used.has(k) && !fields.has(k));
+  const names = new Set<string>();
+  const dynamic = new Set<string>();
+  const counters = new Set<string>();
+  const scan = (raw: string) => {
+    for (const [, key, arg] of raw.matchAll(PLACEHOLDER)) {
+      names.add(key);
+      if (arg === undefined && fields.has(key)) continue;
+      dynamic.add(key);
+      if (key === "counter") {
+        const { id } = parseCounterArg(arg);
+        if (id) counters.add(id);
+      }
+    }
+  };
+  visitBindings(resolveTemplate(t), scan);
+  visitOverrides(label?.overrides, scan);
+  return { names, dynamic, counters };
 }
 
-/** True when the template shows a sequence number ({{seq}}). */
-export const usesSequence = (t: Template, label?: Pick<Label, "overrides">) =>
-  tokensUsed(t, label).has("seq") && !t.fields.some((f) => f.key === "seq");
+export const tokensUsed = (t: Template, label?: Pick<Label, "overrides">) => usage(t, label).names;
+export const countersUsed = (t: Template, label?: Pick<Label, "overrides">) => usage(t, label).counters;
+export const usesSequence = (t: Template, label?: Pick<Label, "overrides">) => usage(t, label).dynamic.has("seq");
+
+export function needsPerCopyRender(t: Template, label?: Pick<Label, "overrides">): boolean {
+  const { dynamic, counters } = usage(t, label);
+  return dynamic.has("seq") || dynamic.has("copy") || counters.size > 0;
+}
 
 /** Fields the print-time form asks for (FieldDef.askAtPrint). */
 export const askedFields = (t: Template) => t.fields.filter((f) => f.askAtPrint);

@@ -52,6 +52,23 @@ Box {{counter:box:0000}}
 **Insert field** lists what you can use, including team-wide values such as your
 company name. The full list is in [Template text](/templates).
 
+### Rename a field
+
+Change the **Key** under **Fields**. Review the affected elements, rules, labels,
+record URL and dataset links before confirming. Undo and redo preview the same
+changes in reverse or forward. Resolve any conflicting destination values first.
+
+If a counter uses either key to select a serial range or restart numbering, the
+rename is blocked. Change the field’s display name instead to keep its key and
+numbering intact. Shared counters stay unchanged.
+
+### Recover an edit
+
+If saving fails, keep the tab open. **Retry** sends the latest edit. Drafts stay
+with this operator in this tab across navigation and reloads when browser storage
+is available. If somebody else changed the saved document, choose **Export draft**,
+verify the JSON download, then **Reopen saved** to compare with the saved version.
+
 ## Codes, icons and pictures
 
 - **Codes**: QR, Data Matrix, Code 128, EAN/UPC, GS1, postal codes and more. They

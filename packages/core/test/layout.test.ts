@@ -24,6 +24,18 @@ describe("stack layout", () => {
     ],
   };
 
+  it("redistributes constrained fills and flags only an impossible stack", () => {
+    const fill = root.children[1];
+    const fit = (min: number, max?: number) => run(tpl({
+      ...root, gap: 0, padding: undefined,
+      children: [{ ...fill, id: "a", minW: min }, { ...fill, id: "b", maxW: max }],
+    }), 40, 10);
+    expect(fit(30).items.slice(1).map((i) => i.box.w)).toEqual([30, 10]);
+    expect(fit(25, 5).items.slice(1).map((i) => i.box.w)).toEqual([35, 5]);
+    expect(fit(30).items[0].constraintOverflow).toBeFalsy();
+    expect(fit(41).items[0].constraintOverflow).toBe(true);
+  });
+
   it("fills remaining space and hugs content", () => {
     const r = run(tpl(root), 30, 10, { a: "abc" }); // hug text = 3 mm wide
     expect(r.byId.get("fixed")!.box).toEqual({ x: 1, y: 1, w: 4, h: 8 });

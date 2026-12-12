@@ -168,7 +168,7 @@ export function LabelPage() {
   const scale = Math.min(12, 300 / ctx.size.widthMm, 150 / ctx.size.heightMm);
 
   const printAgain = () => {
-    enqueue(label.id, 1);
+    enqueue(label.id, 1, { labels: [label], templates: [template] });
     toast.success(`Added ${label.name} to the print queue`);
     router.push("/");
   };

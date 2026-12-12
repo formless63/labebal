@@ -7,9 +7,12 @@
  * browser preview and what gets saved are identical.
  */
 import { and, asc, count, desc, eq, inArray, max, notInArray, sql, type SQL } from "drizzle-orm";
-import { datasetToLabels, planRowMerge, slugify, type DataColumn, type DataRow, type Dataset, type DatasetLink, type Label } from "@labebal/core";
+import { datasetToLabels, findColumn, legacyLabelIdForRow, planRowMerge, rowIdentity, type DataColumn, type DataRow, type Dataset, type DatasetLink, type Label } from "@labebal/core";
 import { getDb, type DB } from "../db";
 import { datasetRows, datasets, labels, templates } from "../db/schema";
+import { toLabel } from "./library";
+import { designStamp } from "../features/labels/print-stamp";
+import { digest, labelCandidates, labelDigest, sameOrigin } from "./label-origin";
 import { hiddenIds, packMembership } from "./pack-overlay";
 
 /** Rows written per statement (keeps parameter counts well under Postgres' limit). */
@@ -26,6 +29,7 @@ export interface DatasetSummary {
 
 /** A dataset without its rows. */
 export interface DatasetMeta {
+  canUndo: boolean;
   id: string;
   name: string;
   columns: DataColumn[];
@@ -61,10 +65,15 @@ export interface RowPage {
   rows: DataRow[];
 }
 
-type MetaRow = typeof datasets.$inferSelect;
+const metaFields = {
+  id: datasets.id, name: datasets.name, columns: datasets.columns, link: datasets.link,
+  updatedAt: datasets.updatedAt, canUndo: sql<boolean>`${datasets.undo} is not null`,
+};
+type MetaRow = Omit<typeof datasets.$inferSelect, "undo" | "createdAt"> & { canUndo: boolean };
 
 const toMeta = (r: MetaRow, rowCount: number): DatasetMeta => ({
   id: r.id,
+  canUndo: r.canUndo,
   name: r.name,
   columns: r.columns,
   ...(r.link ? { link: r.link } : {}),
@@ -99,7 +108,7 @@ async function countRows(db: DB, id: string) {
   return r?.n ?? 0;
 }
 
-const touch = (db: DB, id: string) => db.update(datasets).set({ updatedAt: new Date() }).where(eq(datasets.id, id));
+const touch = (db: DB, id: string) => db.update(datasets).set({ updatedAt: new Date(), undo: null }).where(eq(datasets.id, id));
 
 /** Insert rows after the current last row, in batches. */
 async function insertRows(db: DB, id: string, rows: DataRow[]) {
@@ -123,7 +132,7 @@ export async function listDatasets(): Promise<DatasetSummary[]> {
   const db = await getDb();
   const counts = db.select({ datasetId: datasetRows.datasetId, n: count().as("n") }).from(datasetRows).groupBy(datasetRows.datasetId).as("counts");
   const rs = await db
-    .select({ d: datasets, n: counts.n })
+    .select({ d: metaFields, n: counts.n })
     .from(datasets)
     .leftJoin(counts, eq(counts.datasetId, datasets.id))
     .orderBy(asc(datasets.name));
@@ -141,7 +150,7 @@ export async function listDatasets(): Promise<DatasetSummary[]> {
 
 export async function getDatasetMeta(id: string): Promise<DatasetMeta | undefined> {
   const db = await getDb();
-  const [r] = await db.select().from(datasets).where(eq(datasets.id, id));
+  const [r] = await db.select(metaFields).from(datasets).where(eq(datasets.id, id));
   return r && toMeta(r, await countRows(db, id));
 }
 
@@ -156,7 +165,7 @@ async function loadRows(db: DB, id: string, sel: RowSelection = {}): Promise<Dat
 /** The whole dataset, rows included (exports, full replace). */
 export async function getDataset(id: string): Promise<Dataset | undefined> {
   const db = await getDb();
-  const [r] = await db.select().from(datasets).where(eq(datasets.id, id));
+  const [r] = await db.select(metaFields).from(datasets).where(eq(datasets.id, id));
   if (!r) return undefined;
   const rows = await loadRows(db, id);
   return { id: r.id, name: r.name, columns: r.columns, ...(r.link ? { link: r.link } : {}), rows, updatedAt: r.updatedAt.toISOString() };
@@ -177,10 +186,14 @@ export async function writeDataset(db: DB, d: Dataset) {
     await t
       .insert(datasets)
       .values(meta)
-      .onConflictDoUpdate({ target: datasets.id, set: { ...meta, updatedAt: new Date() } });
+      .onConflictDoUpdate({ target: datasets.id, set: { ...meta, updatedAt: new Date(), undo: null } });
     await t.delete(datasetRows).where(eq(datasetRows.datasetId, d.id));
     const seen = new Set<string>();
-    await insertRows(t, d.id, d.rows.filter((r) => !seen.has(r.id) && seen.add(r.id)));
+    for (const row of d.rows) {
+      if (seen.has(row.id)) throw new Error("Duplicate row ID");
+      seen.add(row.id);
+    }
+    await insertRows(t, d.id, d.rows);
   });
 }
 
@@ -194,25 +207,29 @@ export interface DatasetPatch {
 /** Change name / columns / link without touching rows. Cells of removed columns are dropped. */
 export async function patchDataset(id: string, p: DatasetPatch): Promise<DatasetMeta | undefined> {
   const db = await getDb();
-  const [cur] = await db.select().from(datasets).where(eq(datasets.id, id));
-  if (!cur) return undefined;
-  const set: Partial<typeof datasets.$inferInsert> = { updatedAt: new Date() };
-  if (p.name !== undefined) set.name = p.name;
-  if (p.columns) set.columns = p.columns;
-  if (p.link !== undefined) set.link = p.link;
-  await db.update(datasets).set(set).where(eq(datasets.id, id));
-  if (p.columns) {
-    const keep = new Set(p.columns.map((c) => c.id));
-    const gone = cur.columns.filter((c) => !keep.has(c.id)).map((c) => c.id);
-    if (gone.length)
-      await db.execute(
-        sql`update ${datasetRows} set cells = cells - array[${sql.join(
-          gone.map((g) => sql`${g}`),
-          sql`, `,
-        )}]::text[], updated_at = now() where dataset_id = ${id}`,
-      );
-  }
-  return getDatasetMeta(id);
+  return db.transaction(async (tx) => {
+    const db = tx as unknown as DB;
+    const [cur] = await db.select(metaFields).from(datasets).where(eq(datasets.id, id)).for("update");
+    if (!cur) return undefined;
+    const set: Partial<typeof datasets.$inferInsert> = { updatedAt: new Date(), undo: null };
+    if (p.name !== undefined) set.name = p.name;
+    if (p.columns) set.columns = p.columns;
+    if (p.link !== undefined) set.link = p.link;
+    await db.update(datasets).set(set).where(eq(datasets.id, id));
+    if (p.columns) {
+      const keep = new Set(p.columns.map((c) => c.id));
+      const gone = cur.columns.filter((c) => !keep.has(c.id)).map((c) => c.id);
+      if (gone.length)
+        await db.execute(
+          sql`update ${datasetRows} set cells = cells - array[${sql.join(
+            gone.map((g) => sql`${g}`),
+            sql`, `,
+          )}]::text[], updated_at = now() where dataset_id = ${id}`,
+        );
+    }
+    const [next] = await db.select(metaFields).from(datasets).where(eq(datasets.id, id));
+    return toMeta(next, await countRows(db, id));
+  });
 }
 
 export async function deleteDataset(id: string) {
@@ -267,34 +284,109 @@ export interface AddRowsResult {
   newColumns: DataColumn[];
 }
 
-/**
- * Append / upsert records (objects keyed by column name or id). With a key
- * column, records whose key matches a row update only the cells they carry.
- * Works in batches; the existing rows are never loaded, only their keys.
- */
-export async function addRows(id: string, records: Record<string, unknown>[], opts: { mode?: "append" | "upsert"; keyColumn?: string } = {}): Promise<AddRowsResult | undefined> {
+export interface ChangeReview {
+  added: number;
+  updated: number;
+  unchanged: number;
+  missing: number;
+  conflicts: number;
+  removed: number;
+  token: string;
+  sample: { key: string; column: string; before: string; after: string }[];
+}
+
+interface ImportOptions {
+  mode?: "append" | "upsert" | "replace";
+  keyColumn?: string;
+  review?: boolean;
+  token?: string;
+  applyLabels?: boolean;
+  sourceRevision?: string;
+}
+
+export type ImportResult = AddRowsResult & { review: ChangeReview; labels?: ApplyResult };
+
+/** Review and commit use the same planner under the dataset lock. The token
+ * binds the exact source, options and previous rows, including row order. */
+export async function addRows(id: string, records: Record<string, unknown>[], opts: ImportOptions = {}, tx?: DB): Promise<ImportResult | undefined> {
+  if (!tx) return (await getDb()).transaction((t) => addRows(id, records, opts, t as unknown as DB));
+  const [d] = await tx.select(metaFields).from(datasets).where(eq(datasets.id, id)).for("update");
+  if (!d) return undefined;
+  if (!records.length || records.length > 50_000) throw new Error("Expected 1–50,000 complete rows.");
+  const replace = opts.mode === "replace";
+  if (replace && !opts.review && !opts.token) throw new Error("Review a replacement before applying it.");
+  const before = await loadRows(tx, id);
+  const keyName = replace || opts.mode === "append" ? undefined : opts.keyColumn ?? d.link?.keyColumn;
+  const plan = planRowMerge(d.columns, records, { mode: "append" });
+  const key = findColumn(plan.columns, keyName)?.id;
+  if ((opts.mode === "upsert" || keyName) && !key) throw new Error("Choose a key column present in the input.");
+  if (plan.columns.length > 200 || plan.columns.some((c) => c.name.length > 200 || c.id.length > 200)) throw new Error("Column limit exceeded.");
+  const existing = new Map<string, DataRow>();
+  let conflicts = 0;
+  if (key) for (const row of before) {
+    const value = row.values[key];
+    if (!value?.trim()) continue;
+    if (existing.has(value)) conflicts++;
+    existing.set(value, row);
+  }
+  const seen = new Set<string>();
+  const inserts: DataRow[] = [];
+  const updates: DataRow[] = [];
+  const sample: ChangeReview["sample"] = [];
+  let unchanged = 0;
+  for (const [index, row] of plan.inserts.entries()) {
+    const cells = Object.entries(row.values);
+    if (cells.length !== Object.keys(records[index]).length) throw new Error("Multiple input columns match the same column. Rename them and review again.");
+    if (cells.some(([, value]) => value.length > 10_000)) throw new Error("A cell exceeds 10,000 characters.");
+    const k = key ? row.values[key] : "";
+    if (key && (!k?.trim() || seen.has(k))) {
+      conflicts++;
+      continue;
+    }
+    if (key) seen.add(k);
+    const prev = key ? existing.get(k) : undefined;
+    const changes = cells.filter(([col, value]) => (prev?.values[col] ?? "") !== value);
+    if (!prev) inserts.push(row);
+    else if (changes.length) updates.push({ id: prev.id, values: row.values });
+    else unchanged++;
+    for (const [column, value] of changes) {
+      if (sample.length >= 8) break;
+      sample.push({ key: k || String(index + 1), column, before: prev?.values[column] ?? "", after: value });
+    }
+  }
+  const missing = replace ? before.length : key ? before.filter((r) => !seen.has(r.values[key])).length : 0;
+  const total = (replace ? 0 : before.length) + inserts.length;
+  if (total > 50_000) throw new Error("This would exceed 50,000 rows. No rows changed.");
+  const token = digest([d, before, records, opts.mode, key, opts.applyLabels, opts.sourceRevision]);
+  const review = { added: inserts.length, updated: updates.length, unchanged, missing, conflicts, removed: replace ? before.length : 0, token, sample };
+  const result: ImportResult = { added: inserts.length, updated: updates.length, rows: total, ids: inserts.map((r) => r.id), newColumns: plan.newColumns, review };
+  if (opts.review) return result;
+  if (opts.token && opts.token !== token) throw new Error("Rows or source changed. Review again.");
+  if (conflicts) throw new Error(`${conflicts} duplicate or empty keys. Resolve them before importing.`);
+  if (replace || inserts.length || updates.length || plan.newColumns.length) {
+    const now = new Date(Math.max(Date.now(), d.updatedAt.getTime() + 1));
+    const undo = opts.token || opts.sourceRevision ? { columns: d.columns, rows: before, revision: now.toISOString() } : null;
+    await tx.update(datasets).set({ columns: plan.columns, undo, updatedAt: now }).where(eq(datasets.id, id));
+    if (replace) await tx.delete(datasetRows).where(eq(datasetRows.datasetId, id));
+    await insertRows(tx, id, inserts);
+    await mergeCells(tx, id, updates);
+  }
+  if (opts.applyLabels) {
+    result.labels = await applyDatasetLabels(id, {}, {}, tx);
+    if (result.labels?.skipped.length) throw new Error(result.labels.skipped[0].reason);
+  }
+  return result;
+}
+
+export async function undoImport(id: string, revision: string) {
   const db = await getDb();
   return db.transaction(async (tx) => {
-    const t = tx as unknown as DB;
-    const [d] = await t.select().from(datasets).where(eq(datasets.id, id));
-    if (!d) return undefined;
-    const keyName = opts.keyColumn ?? d.link?.keyColumn;
-    const probe = planRowMerge(d.columns, [], { keyColumn: keyName });
-    const existing = new Map<string, string>();
-    if (probe.keyColumn && opts.mode !== "append") {
-      const keys = await t
-        .select({ id: datasetRows.id, k: sql<string | null>`${datasetRows.cells}->>${probe.keyColumn}` })
-        .from(datasetRows)
-        .where(eq(datasetRows.datasetId, id))
-        .orderBy(asc(datasetRows.position));
-      for (const r of keys) if (r.k) existing.set(slugify(r.k), r.id);
-    }
-    const plan = planRowMerge(d.columns, records, { mode: opts.mode, keyColumn: keyName, existing });
-    if (plan.newColumns.length) await t.update(datasets).set({ columns: plan.columns }).where(eq(datasets.id, id));
-    await insertRows(t, id, plan.inserts);
-    await mergeCells(t, id, plan.updates);
-    await touch(t, id);
-    return { added: plan.inserts.length, updated: plan.updated, rows: await countRows(t, id), ids: plan.inserts.map((r) => r.id), newColumns: plan.newColumns };
+    const [cur] = await tx.select().from(datasets).where(eq(datasets.id, id)).for("update");
+    if (!cur?.undo || cur.undo.revision !== revision || cur.updatedAt.toISOString() !== revision) throw new Error("Undo unavailable. This table has changed.");
+    const [d] = await tx.update(datasets).set({ columns: cur.undo.columns, undo: null, updatedAt: new Date() }).where(eq(datasets.id, id)).returning(metaFields);
+    await tx.delete(datasetRows).where(eq(datasetRows.datasetId, id));
+    await insertRows(tx as unknown as DB, id, cur.undo.rows);
+    return toMeta(d, cur.undo.rows.length);
   });
 }
 
@@ -302,91 +394,145 @@ export async function addRows(id: string, records: Record<string, unknown>[], op
 export async function patchRows(id: string, updates: { id: string; values: Record<string, string> }[]): Promise<number> {
   const db = await getDb();
   if (!updates.length) return 0;
-  const ids = [...new Set(updates.map((u) => u.id))];
-  const found = await db
-    .select({ id: datasetRows.id })
-    .from(datasetRows)
-    .where(and(eq(datasetRows.datasetId, id), inArray(datasetRows.id, ids)));
-  await mergeCells(db, id, updates);
-  await touch(db, id);
-  return found.length;
+  return db.transaction(async (tx) => {
+    const db = tx as unknown as DB;
+    await db.select({ id: datasets.id }).from(datasets).where(eq(datasets.id, id)).for("update");
+    const ids = [...new Set(updates.map((u) => u.id))];
+    const found = await db
+      .select({ id: datasetRows.id })
+      .from(datasetRows)
+      .where(and(eq(datasetRows.datasetId, id), inArray(datasetRows.id, ids)));
+    if (found.length !== updates.length) return found.length;
+    await mergeCells(db, id, updates);
+    await touch(db, id);
+    return found.length;
+  });
 }
 
 /** Delete rows by id, or everything matching a filter. Returns the number deleted. */
 export async function deleteRows(id: string, sel: { rowIds: string[] } | { filter: RowFilter }): Promise<number> {
   const db = await getDb();
   const where = "rowIds" in sel ? and(eq(datasetRows.datasetId, id), inArray(datasetRows.id, sel.rowIds.length ? sel.rowIds : [""]))! : filterWhere(id, sel.filter);
-  const gone = await db.delete(datasetRows).where(where).returning({ id: datasetRows.id });
-  await touch(db, id);
-  return gone.length;
+  return db.transaction(async (tx) => {
+    const db = tx as unknown as DB;
+    await db.select({ id: datasets.id }).from(datasets).where(eq(datasets.id, id)).for("update");
+    const gone = await db.delete(datasetRows).where(where).returning({ id: datasetRows.id });
+    await touch(db, id);
+    return gone.length;
+  });
 }
 
 export interface ApplyResult {
   created: number;
   updated: number;
   labelIds: string[];
+  queued?: { snapshot: Label; design: string }[];
   skipped: { rowId: string; reason: string }[];
+  overwrite?: string;
+  status?: Record<string, { id: string; state: "new" | "changed" | "unchanged" | "conflict"; reason?: string; invert?: boolean }>;
 }
 
-/**
- * Create / update one label per row (all rows, the given row ids, or the rows
- * matching a filter). Label ids come from the key column, so running this
- * again updates the same labels. Field values and overrides from the dataset
- * replace the label's; other label properties set by hand (e.g. invert) are
- * kept unless a rule sets them. Labels are written in batches.
- */
-export async function applyDatasetLabels(id: string, sel: RowSelection = {}): Promise<ApplyResult | undefined> {
-  const db = await getDb();
-  const [d] = await db.select().from(datasets).where(eq(datasets.id, id));
+interface ApplyOptions {
+  preview?: boolean;
+  changedOnly?: boolean;
+  queue?: boolean;
+  overwrite?: string;
+}
+
+/** Resolve both exact identities and pre-upgrade QR IDs. One conflicting
+ * selected row stops the entire operation, including auto-apply on sync. */
+export async function applyDatasetLabels(id: string, sel: RowSelection = {}, opts: ApplyOptions = {}, tx?: DB): Promise<ApplyResult | undefined> {
+  if (!tx) return (await getDb()).transaction((t) => applyDatasetLabels(id, sel, opts, t as unknown as DB));
+  const [d] = await tx.select(metaFields).from(datasets).where(eq(datasets.id, id)).for("update");
   if (!d) return undefined;
-  if (!d.link) throw new Error("Link this dataset to a template first");
-  const tpls = await db.select({ id: templates.id }).from(templates);
-  const rows = await loadRows(db, id, sel);
-  const built = datasetToLabels({ id: d.id, name: d.name, columns: d.columns, rows, link: d.link }, rows, tpls);
-  const skipped: ApplyResult["skipped"] = [];
-  const wanted = new Map<string, Label>();
-  for (const b of built) {
-    const fatal = b.problems.find((p) => p.startsWith("Template"));
-    if (fatal) skipped.push({ rowId: b.row.id, reason: fatal });
-    else wanted.set(b.label.id, b.label);
+  const link = d.link;
+  if (!link) throw new Error("Link this dataset to a template first");
+  const queued: ApplyResult["queued"] = opts.queue && !opts.preview ? [] : undefined;
+  const designs = new Map<string, string>();
+  const tpls = await tx.select({ id: templates.id }).from(templates);
+  const rows = await loadRows(tx, id, sel);
+  if ("rowIds" in sel && new Set(sel.rowIds).size !== rows.length) throw new Error("Selected rows have changed. Review again.");
+  if (rows.length > 50_000) throw new Error("Select at most 50,000 rows at a time.");
+  const built = datasetToLabels({ id, name: d.name, columns: d.columns, rows, link }, rows, tpls);
+  if (queued) {
+    const hidden = hiddenIds(await packMembership(tx)).template;
+    const used = [...new Set(built.map(({ label }) => label.templateId))];
+    for (const part of chunks(used)) {
+      const docs = await tx.select({ id: templates.id, doc: templates.doc }).from(templates)
+        .where(inArray(templates.id, part)).for("share");
+      for (const t of docs) if (!hidden.has(t.id)) designs.set(t.id, designStamp(t.doc));
+    }
   }
-  const ids = [...wanted.keys()];
-  const have = new Map<string, { invert: boolean | null; tags: string[] }>();
-  for (const part of chunks(ids))
-    for (const e of await db.select({ id: labels.id, invert: labels.invert, tags: labels.tags }).from(labels).where(inArray(labels.id, part))) have.set(e.id, e);
+  const dupes = new Set<string>();
+  if (link.keyColumn && ("rowIds" in sel || "filter" in sel)) {
+    const key = sql<string>`${datasetRows.cells}->>${link.keyColumn}`;
+    const keys = await tx.select({ key: key.as("value") }).from(datasetRows).where(eq(datasetRows.datasetId, id)).groupBy(sql`1`).having(sql`count(*) > 1`);
+    for (const r of keys) dupes.add(r.key);
+  }
+  const oldId = (row: DataRow) => legacyLabelIdForRow(link, row);
+  const have = await labelCandidates(tx, built.flatMap((b) => [b.label.id, oldId(b.row)]), !opts.preview);
+  const status: NonNullable<ApplyResult["status"]> = Object.create(null);
+  const result: ApplyResult = { created: 0, updated: 0, labelIds: [], skipped: [] };
+  const seen = new Set<string>();
+  const writes: (typeof labels.$inferInsert)[] = [];
+  const conflicts: string[][] = [];
   const now = new Date();
-  const values = [...wanted.values()].map((l) => {
-    const prev = have.get(l.id);
-    return {
-      id: l.id,
-      templateId: l.templateId,
-      name: l.name,
-      values: l.values,
-      overrides: l.overrides ?? null,
-      invert: l.invert ?? prev?.invert ?? null,
-      tags: [...new Set([...(prev?.tags ?? []), ...(l.tags ?? [])])],
-      updatedAt: now,
+  for (const { label, row, problems } of built) {
+    const identity = rowIdentity(link, row, id);
+    const legacy = have.get(oldId(row));
+    const exact = have.get(label.id);
+    const owned = legacy && (sameOrigin(legacy.origin, identity) ||
+      (!legacy.origin && legacy.tags.includes(`dataset:${id}`) && !link.shareApiKeys &&
+        (!link.keyColumn || legacy.name === identity.key || !!link.nameColumn)));
+    const prev = exact ?? (owned ? legacy : undefined);
+    const target = prev?.id ?? label.id;
+    let reason = problems[0];
+    if (queued && !designs.has(label.templateId)) reason = "Restore the missing or disabled design before queueing.";
+    if (dupes.has(identity.key)) reason = "Another row has the same key.";
+    if (seen.has(target) || (exact && !sameOrigin(exact.origin, identity))) reason = "Label ID collision. Resolve the key before continuing.";
+    seen.add(target);
+    const value = {
+      id: target, name: label.name, values: label.values, templateId: label.templateId,
+      overrides: label.overrides ?? null, invert: label.invert ?? prev?.invert ?? null,
+      tags: [...new Set([...(prev?.tags ?? []), ...(label.tags ?? [])])], updatedAt: now,
     };
-  });
-  await db.transaction(async (tx) => {
-    for (const part of chunks(values))
-      await tx
-        .insert(labels)
-        .values(part)
-        .onConflictDoUpdate({
-          target: labels.id,
-          set: {
-            templateId: sql`excluded.template_id`,
-            name: sql`excluded.name`,
-            values: sql`excluded.values`,
-            overrides: sql`excluded.overrides`,
-            invert: sql`excluded.invert`,
-            tags: sql`excluded.tags`,
-            updatedAt: sql`excluded.updated_at`,
-          },
-        });
-  });
-  return { created: ids.length - have.size, updated: have.size, labelIds: ids, skipped };
+    const next = labelDigest({ ...label, invert: value.invert ?? undefined });
+    const current = prev && labelDigest(prev);
+    const same = prev && current === next && value.tags.length === prev.tags.length;
+    const manual = prev && !same && (!prev.origin || prev.origin.digest !== current);
+    if (reason) result.skipped.push({ rowId: row.id, reason });
+    else if (manual) conflicts.push([row.id, target, current!, next, identity.namespace, identity.key]);
+    const state = reason || manual ? "conflict" : same ? "unchanged" : prev ? "changed" : "new";
+    if (opts.preview) status[row.id] = { id: target, state, reason: reason || (manual ? "Edited independently or created before key tracking" : undefined), invert: value.invert ?? undefined };
+    if (!same || !prev?.origin) writes.push({ ...value, origin: { ...identity, digest: next } });
+    if (!same) prev ? result.updated++ : result.created++;
+    if (!opts.changedOnly || !same) {
+      result.labelIds.push(target);
+      if (queued && !reason) queued.push({ snapshot: toLabel(value), design: designs.get(label.templateId)! });
+    }
+  }
+  if (opts.preview) return { ...result, status };
+  const overwrite = digest(conflicts);
+  if (conflicts.length && opts.overwrite !== overwrite) {
+    if (!result.skipped.length) result.overwrite = overwrite;
+    for (const [rowId, target] of conflicts) result.skipped.push({ rowId, reason: `Review independently edited or legacy label ${target}.` });
+  }
+  if (result.skipped.length) return { ...result, created: 0, updated: 0, labelIds: [] };
+  if (queued) result.queued = queued;
+  // Existing candidates are locked. Insert new IDs separately so that a
+  // concurrent creator cannot be overwritten by ON CONFLICT.
+  for (const part of chunks(writes.filter((l) => !have.has(l.id)))) await tx.insert(labels).values(part);
+  for (const part of chunks(writes.filter((l) => have.has(l.id)))) {
+    await tx.insert(labels).values(part).onConflictDoUpdate({
+      target: labels.id,
+      set: {
+        name: sql`excluded.name`, templateId: sql`excluded.template_id`, values: sql`excluded.values`,
+        overrides: sql`excluded.overrides`, invert: sql`excluded.invert`, tags: sql`excluded.tags`,
+        origin: sql`excluded.origin`, updatedAt: sql`excluded.updated_at`,
+      },
+    });
+  }
+  return result;
 }
 
 export interface DuplicateKey {
@@ -397,7 +543,7 @@ export interface DuplicateKey {
 
 /**
  * Values of a column shared by more than one row, across the whole dataset.
- * With a key column these rows would map to the same label (the last wins).
+ * With a key column these rows would map to the same label (application is blocked).
  * Empty values are reported too: rows with no key can't be told apart.
  */
 export async function duplicateKeys(id: string, column: string, limit = 50): Promise<DuplicateKey[]> {
@@ -405,27 +551,10 @@ export async function duplicateKeys(id: string, column: string, limit = 50): Pro
   // Key computed once in a subquery, so GROUP BY sees a single expression.
   const res = await db.execute(sql`
     select k as value, count(*)::int as n, (array_agg(id order by position))[1:20] as ids
-    from (select trim(coalesce(${datasetRows.cells}->>${column}, '')) as k, ${datasetRows.id} as id, ${datasetRows.position} as position
+    from (select coalesce(${datasetRows.cells}->>${column}, '') as k, ${datasetRows.id} as id, ${datasetRows.position} as position
           from ${datasetRows} where ${datasetRows.datasetId} = ${id}) t
     group by k having count(*) > 1 order by count(*) desc, k limit ${limit}`);
   // PGlite returns { rows }, postgres-js returns the rows array.
   const rows = (Array.isArray(res) ? res : (res as unknown as { rows: unknown[] }).rows) as { value: string; n: number; ids: string[] | null }[];
   return rows.map((r) => ({ value: r.value, count: Number(r.n), rowIds: r.ids ?? [] }));
-}
-
-/** Replace all rows with `records` (keyed by column name / id) in one transaction; unknown columns are added. Used by "replace" syncs. */
-export async function replaceRows(id: string, records: Record<string, unknown>[]): Promise<(AddRowsResult & { removed: number }) | undefined> {
-  const db = await getDb();
-  return db.transaction(async (tx) => {
-    const t = tx as unknown as DB;
-    const [d] = await t.select().from(datasets).where(eq(datasets.id, id));
-    if (!d) return undefined;
-    const before = await countRows(t, id);
-    const plan = planRowMerge(d.columns, records, { mode: "append" });
-    if (plan.newColumns.length) await t.update(datasets).set({ columns: plan.columns }).where(eq(datasets.id, id));
-    await t.delete(datasetRows).where(eq(datasetRows.datasetId, id));
-    await insertRows(t, id, plan.inserts);
-    await touch(t, id);
-    return { added: plan.inserts.length, updated: 0, removed: before, rows: plan.inserts.length, ids: plan.inserts.map((r) => r.id), newColumns: plan.newColumns };
-  });
 }

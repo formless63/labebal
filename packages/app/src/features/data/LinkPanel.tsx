@@ -52,6 +52,12 @@ export function LinkPanel({ dataset, lib, onChange }: { dataset: { id: string; c
           The key (e.g. SKU or part number) keeps each label tied to its row: importing the data again updates the same labels instead of making copies.
         </Hint>
       )}
+      {link?.keyColumn && (
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={!!link.shareApiKeys} onChange={(e) => setLink({ shareApiKeys: e.target.checked })} />
+          Share this template’s API keys. Switching namespaces keeps previous labels in the library.
+        </label>
+      )}
       {link && template && (
         <div className="space-y-2">
           <div className="flex items-center justify-between">

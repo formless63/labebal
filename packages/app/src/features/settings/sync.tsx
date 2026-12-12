@@ -9,6 +9,7 @@
 import { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
+import { getOperator, getScope } from "../auth/session";
 import { getWho } from "../history/who";
 import { onIconPrefsChange, readIconPrefs, setIconPrefs } from "../icons/prefs";
 import { setTeamValues } from "@labebal/core";
@@ -16,10 +17,11 @@ import { useLabelStore } from "../labels/store";
 import { useLibraryPrefs } from "../library/folders";
 import { usePrinterStore, type ModelDefaults, type SavedPrinter } from "../printers/store";
 import { SettingsSyncEngine, type PatchResult, type SettingsSnapshot } from "./engine";
-import { mapToShared, mapToUser, sharedToMap, userToMap, type ScopedOp, type SharedSlices } from "./model";
+import { userScope, mapToShared, mapToUser, sharedToMap, userToMap, type ScopedOp, type SharedSlices } from "./model";
 import { apiRoot } from "../../lib/base";
 
-const STORAGE = { outbox: "labebal:settings-outbox", meta: "labebal:settings-sync" } as const;
+import { migrated, STORAGE } from "./migrate-preferences";
+
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 function readShared() {
@@ -72,7 +74,9 @@ function writeUser(m: Record<string, unknown>) {
 
 function load(n: keyof typeof STORAGE): unknown {
   try {
-    return JSON.parse(localStorage.getItem(STORAGE[n]) ?? "null");
+    const value = JSON.parse(localStorage.getItem(STORAGE[n] + ":" + getScope()) ?? "null");
+    if (n === "meta" && localStorage.getItem(migrated())) return { ...value, sharedMigrated: true };
+    return value;
   } catch {
     return null;
   }
@@ -80,18 +84,21 @@ function load(n: keyof typeof STORAGE): unknown {
 
 function save(n: keyof typeof STORAGE, v: unknown) {
   try {
-    localStorage.setItem(STORAGE[n], JSON.stringify(v));
+    if (!getScope()) return;
+    localStorage.setItem(STORAGE[n] + ":" + getScope(), JSON.stringify(v));
+    if (n === "meta" && (v as { sharedMigrated: boolean }).sharedMigrated) localStorage.setItem(migrated(), "1");
   } catch {
     // Quota / private mode: the in-memory copy still syncs this session.
   }
 }
 
 async function send(ops: ScopedOp[]): Promise<PatchResult> {
+  if (!getScope()) throw new Error("Sign in to sync settings");
   const who = getWho();
   const r = await fetch(`${apiRoot()}/settings`, {
     method: "PATCH",
     headers: { "content-type": "application/json", ...(who ? { "x-labebal-who": encodeURIComponent(who) } : {}) },
-    body: JSON.stringify({ ops }),
+    body: JSON.stringify({ ops, operator: getOperator() }),
   });
   // A malformed batch would fail forever: report every op as refused so it is dropped.
   if (r.status === 400) return { changed: [], denied: ops.map((o) => ({ scope: o.scope, key: o.key, status: 400, error: "invalid" })) };
@@ -138,7 +145,10 @@ export function SettingsSync() {
     queryFn: async (): Promise<SettingsSnapshot> => {
       const r = await fetch(`${apiRoot()}/settings`, { cache: "no-store" });
       if (!r.ok) throw new Error(`settings: ${r.status}`);
-      return r.json();
+      const data: SettingsSnapshot = await r.json();
+      const owner = getOperator();
+      if (data.userScope !== (owner ? userScope(owner) : null)) throw new Error("Settings operator changed");
+      return data;
     },
     staleTime: 30_000,
     refetchOnWindowFocus: true,

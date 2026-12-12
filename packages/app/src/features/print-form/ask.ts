@@ -14,6 +14,7 @@
  * saved to the labels) and history records them (`PrintOptions.printValues`).
  */
 import { askDefault, askedFields, type FieldDef, type Label, type Library, type Template } from "@labebal/core";
+import { getScope } from "../auth/session";
 import type { PrintOptions } from "../labels/print";
 
 export interface AskGroup {
@@ -24,6 +25,7 @@ export interface AskGroup {
   copies: number;
   /** Prefilled answers. */
   initial: Record<string, string>;
+  fillMissing: string[];
 }
 
 export interface AskRequest {
@@ -40,7 +42,7 @@ export const subscribeAsk = (l: () => void) => (listeners.add(l), () => void lis
 export const askQueue = () => current;
 export const settleAsk = (id: number) => ((current = current.filter((r) => r.id !== id)), emit());
 
-const memoryKey = (templateId: string) => `labebal:print-form:${templateId}`;
+const memoryKey = (templateId: string) => `labebal:print-form:${getScope()}:${templateId}`;
 function lastUsed(templateId: string): Record<string, string> {
   try {
     return JSON.parse(localStorage.getItem(memoryKey(templateId)) ?? "{}") as Record<string, string>;
@@ -70,16 +72,31 @@ function initialValue(f: FieldDef, labels: Label[], last: Record<string, string>
 /** The print-time questions for these items (empty when nothing is asked). */
 export function askGroups(lib: Library, items: { label: Label; qty: number }[]): AskGroup[] {
   const groups: AskGroup[] = [];
+  const byTemplate = new Map<string, typeof items>();
+  for (const item of items) {
+    if (item.qty <= 0) continue;
+    const group = byTemplate.get(item.label.templateId);
+    if (group) group.push(item);
+    else byTemplate.set(item.label.templateId, [item]);
+  }
   for (const t of lib.templates) {
-    const fields = askedFields(t);
-    if (!fields.length) continue;
-    const mine = items.filter((i) => i.qty > 0 && i.label.templateId === t.id);
-    if (!mine.length) continue;
-    const last = lastUsed(t.id);
+    const mine = byTemplate.get(t.id);
+    if (!mine) continue;
     const labels = mine.map((i) => i.label);
+    // A single template-level answer must never collapse distinct lot values.
+    const fillMissing: string[] = [];
+    const fields = askedFields(t).filter((f) => {
+      const values = new Set(labels.map((label) => label.values[f.key]?.trim() ?? ""));
+      if (values.size <= 1) return true;
+      if (!values.has("")) return false;
+      fillMissing.push(f.key);
+      return true;
+    });
+    if (!fields.length) continue;
+    const last = lastUsed(t.id);
     groups.push({
       template: t,
-      fields,
+      fields, fillMissing,
       labels: new Set(labels.map((l) => l.id)).size,
       copies: mine.reduce((a, i) => a + i.qty, 0),
       initial: Object.fromEntries(fields.map((f) => [f.key, initialValue(f, labels, last)])),
@@ -89,11 +106,12 @@ export function askGroups(lib: Library, items: { label: Label; qty: number }[]):
 }
 
 /** Show the print-time form when needed. Resolves to options to merge into PrintOptions, or null when cancelled. */
-export function askForPrintValues(lib: Library, items: { label: Label; qty: number }[]): Promise<Pick<PrintOptions, "printValues"> | null> {
+export function askForPrintValues(lib: Library, items: { label: Label; qty: number }[]): Promise<Pick<PrintOptions, "printValues" | "fillMissing"> | null> {
   const groups = askGroups(lib, items);
   if (!groups.length) return Promise.resolve({});
+  const fillMissing = Object.fromEntries(groups.map((g) => [g.template.id, g.fillMissing]));
   return new Promise((resolve) => {
-    current = [...current, { id: nextId++, groups, resolve: (v) => resolve(v ? { printValues: v } : null) }];
+    current = [...current, { id: nextId++, groups, resolve: (v) => resolve(v ? { printValues: v, fillMissing } : null) }];
     emit();
   });
 }

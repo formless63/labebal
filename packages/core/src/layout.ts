@@ -72,6 +72,8 @@ export interface LaidOut {
   /** Table nodes: resolved cells. */
   table?: TableContent;
   depth: number;
+  /** The stack cannot fit its children while respecting their size limits. */
+  constraintOverflow?: boolean;
   /** Set on the copies drawn by a mirrored frame (cable flags): the id of the node copied. */
   copyOf?: string;
 }
@@ -548,22 +550,44 @@ class Engine {
       const s = crossSize(k, i);
       nat[i] = row ? { w: clamp(s * a, k.minW, k.maxW), h: nat[i].h } : { w: nat[i].w, h: clamp(s / a, k.minH, k.maxH) };
     });
+    const limit = (k: LabelNode, size: number) => row ? clamp(size, k.minW, k.maxW) : clamp(size, k.minH, k.maxH);
     const sizes = kids.map((k, i) => {
       const s = mainOf(k);
-      return s.kind === "fill" ? 0 : this.resolve(s, mainAvail, row ? nat[i].w : nat[i].h);
+      return s.kind === "fill" ? 0 : limit(k, this.resolve(s, mainAvail, row ? nat[i].w : nat[i].h));
     });
-    const used = sizes.reduce((a, b) => a + b, 0) + gap * (kids.length - 1);
-    const fills = kids.map((k) => mainOf(k)).map((s) => (s.kind === "fill" ? (s.weight ?? 1) : 0));
-    const totalWeight = fills.reduce((a, b) => a + b, 0);
-    const free = Math.max(0, mainAvail - used);
-    kids.forEach((k, i) => {
-      if (fills[i]) sizes[i] = (free * fills[i]) / totalWeight;
-      sizes[i] = row ? clamp(sizes[i], k.minW, k.maxW) : clamp(sizes[i], k.minH, k.maxH);
+    const gaps = gap * (kids.length - 1);
+    let remaining = mainAvail - gaps - sizes.reduce((a, b) => a + b, 0);
+    let fills = kids.flatMap((k, i) => {
+      const s = mainOf(k);
+      return s.kind === "fill" ? [{ i, weight: Math.max(0, s.weight ?? 1) }] : [];
     });
+    // If clamping over-allocates, only the minima are final. If it under-
+    // allocates, only the maxima are final. Re-share after freezing those.
+    while (fills.length) {
+      const weight = fills.reduce((sum, f) => sum + f.weight, 0);
+      const unit = weight ? Math.max(0, remaining) / weight : 0;
+      let assigned = 0;
+      for (const f of fills) {
+        sizes[f.i] = limit(kids[f.i], unit * f.weight);
+        assigned += sizes[f.i];
+      }
+      if (Math.abs(assigned - remaining) < 1e-8) break;
+      const over = assigned > remaining;
+      const next = fills.filter((f) => {
+        const delta = sizes[f.i] - unit * f.weight;
+        if (over ? delta <= 0 : delta >= 0) return true;
+        remaining -= sizes[f.i];
+        return false;
+      });
+      if (next.length === fills.length) break;
+      fills = next;
+    }
 
-    // Justify along the main axis.
-    const total = sizes.reduce((a, b) => a + b, 0) + gap * (kids.length - 1);
-    const slack = totalWeight ? 0 : Math.max(0, mainAvail - total);
+    // Justify along the main axis, including slack left by maximum sizes.
+    const total = sizes.reduce((a, b) => a + b, 0) + gaps;
+    const slack = Math.max(0, mainAvail - total);
+    const frame = this.byId.get(f.id)!;
+    if (total > mainAvail + 1e-6) frame.constraintOverflow = true;
     let pos = 0;
     let between = gap;
     switch (f.justify ?? "start") {
@@ -592,6 +616,8 @@ class Engine {
       const a = aspects[i];
       if (a && crossOf(k).kind === "hug" && mainOf(k).kind !== "hug") nat[i] = row ? { ...nat[i], h: sizes[i] / a } : { ...nat[i], w: sizes[i] * a };
       const cross = crossSize(k, i);
+      if (cross > crossAvail + 1e-6 || (k.minW ?? 0) > (k.maxW ?? Infinity) || (k.minH ?? 0) > (k.maxH ?? Infinity))
+        frame.constraintOverflow = true;
       const off = align === "center" ? (crossAvail - cross) / 2 : align === "end" ? crossAvail - cross : 0;
       const box: Box = row
         ? { x: content.x + pos, y: content.y + off, w: sizes[i], h: cross }
@@ -631,7 +657,7 @@ export function layout(input: LayoutInput): LayoutResult {
   // Components expanded, shared text styles applied (unchanged when unused).
   const t = resolveTemplate(input.template, input.parts);
   // Template rules (category -> icon...) apply on every render path.
-  input = { ...input, label: resolveLabel(t, input.label) };
+  input = { ...input, label: resolveLabel(t, input.label, { ...input.context, labelId: input.context?.labelId ?? labelId }) };
   const values = { ...Object.fromEntries(t.fields.map((f) => [f.key, f.default ?? ""])), ...input.label?.values };
   const context = labelContext(t, { id: labelId }, values, input.context);
   const textScale = t.scaleText ? Math.min(width / t.design.w, height / t.design.h) : 1;

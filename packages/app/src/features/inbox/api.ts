@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { json, send } from "../data/api";
 import { getWho } from "../history/who";
 import { LIBRARY_KEY } from "../labels/api";
-import { useLabelStore } from "../labels/store";
+import { useLabelStore, type QueueItem } from "../labels/store";
 import { apiRoot } from "../../lib/base";
 
 export interface PrintRequest {
@@ -23,6 +23,7 @@ export interface PrintRequest {
   decidedAt: string | null;
   decidedBy: string;
   reason: string;
+  line?: QueueItem;
   labelName?: string;
   templateName?: string;
 }
@@ -59,7 +60,7 @@ export function useInboxActions() {
     onSuccess: async (r) => {
       // The label may be new: reload the library before queueing so the queue can show it.
       await qc.invalidateQueries({ queryKey: LIBRARY_KEY });
-      useLabelStore.getState().enqueue(r.labelId, r.qty);
+      if (r.request.line) await useLabelStore.getState().enqueueLine(r.request.line);
     },
     onSettled: () => void refresh(),
   });

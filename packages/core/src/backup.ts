@@ -7,8 +7,7 @@
  *   blobs/<table>/<n>-<col>  binary columns (bytea) pulled out of the rows,
  *                            referenced from the row as { "$blob": "<path>" }
  *
- * The table list is generic: the app backs up every `label_*` table, so tables
- * added later (counters, settings...) are included without changes here.
+ * The app supplies its owned tables. Host tables are excluded.
  */
 import JSZip from "jszip";
 
@@ -102,7 +101,7 @@ export interface RestorePlan {
 /** Compare a backup with the current database (tables -> column names, applied migrations). */
 export function planRestore(manifest: BackupManifest, current: { tables: Record<string, string[]>; migrations: number }): RestorePlan {
   const inBackup = new Set(manifest.tables.map((t) => t.name));
-  const restorable = manifest.tables.filter((t) => current.tables[t.name]);
+  const restorable = manifest.tables.filter((t) => Object.hasOwn(current.tables, t.name));
   const droppedColumns: Record<string, string[]> = {};
   for (const t of restorable) {
     const have = new Set(current.tables[t.name]);
@@ -115,7 +114,7 @@ export function planRestore(manifest: BackupManifest, current: { tables: Record<
   for (const [t, cols] of Object.entries(droppedColumns)) warnings.push(`${t}: columns ${cols.join(", ")} are not in this database and are skipped.`);
   return {
     tables: restoreOrder(restorable),
-    unknown: manifest.tables.filter((t) => !current.tables[t.name]).map((t) => t.name),
+    unknown: manifest.tables.filter((t) => !Object.hasOwn(current.tables, t.name)).map((t) => t.name),
     missing: Object.keys(current.tables).filter((t) => !inBackup.has(t)).sort(),
     droppedColumns,
     warnings,
@@ -187,7 +186,7 @@ export async function readBackupZip(bytes: Uint8Array | ArrayBuffer): Promise<Ba
     throw new Error("not a labebal backup: manifest.json is not JSON");
   }
   const manifest = validateManifest(raw);
-  const rows: Record<string, BackupRow[]> = {};
+  const rows: Record<string, BackupRow[]> = Object.create(null);
   for (const t of manifest.tables) {
     const f = zip.file(`tables/${t.name}.json`);
     if (!f) throw new Error(`backup is incomplete: tables/${t.name}.json missing`);

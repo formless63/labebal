@@ -22,8 +22,8 @@ export interface Guide {
  * a field rename). Undo / redo run them so history stays honest.
  */
 export interface SideEffect {
-  undo: () => void;
-  redo: () => void;
+  undo: () => Promise<boolean>;
+  redo: () => Promise<boolean>;
 }
 
 /** One history entry: the template before a step, and that step's side effect. */
@@ -48,6 +48,8 @@ interface EditorState {
   lastAt: number;
   /** Bumps on every change to the template (autosave watches it). */
   revision: number;
+  committed?: boolean;
+  renaming?: boolean;
 
   selection: string[];
   hoverId: string | null;
@@ -94,7 +96,7 @@ export const useEditor = create<EditorState>()((set, get) => ({
 
   commit: (fn, key, effect) => {
     const { template, past, lastKey, lastAt } = get();
-    if (!template) return;
+    if (!template || (get().renaming && !effect)) return;
     const next = fn(template);
     if (next === template) return;
     const now = Date.now();
@@ -106,24 +108,27 @@ export const useEditor = create<EditorState>()((set, get) => ({
       future: [],
       lastKey: effect ? null : (key ?? null),
       lastAt: now,
+      committed: !!effect,
       revision: get().revision + 1,
     });
   },
 
-  undo: () => {
+  undo: async () => {
+    if (get().renaming) return;
     const { template, past, future } = get();
     if (!template || !past.length) return;
     const prev = past[past.length - 1];
-    prev.effect?.undo();
-    set({ template: prev.t, past: past.slice(0, -1), future: [{ t: template, effect: prev.effect }, ...future], lastKey: null, revision: get().revision + 1, ...keepSelection(prev.t, get()) });
+    if (prev.effect && (!await prev.effect.undo() || template !== get().template)) return;
+    set({ committed: !!prev.effect, template: prev.t, past: past.slice(0, -1), future: [{ t: template, effect: prev.effect }, ...future], lastKey: null, revision: get().revision + 1, ...keepSelection(prev.t, get()) });
   },
 
-  redo: () => {
+  redo: async () => {
+    if (get().renaming) return;
     const { template, past, future } = get();
     if (!template || !future.length) return;
     const next = future[0];
-    next.effect?.redo();
-    set({ template: next.t, past: [...past, { t: template, effect: next.effect }], future: future.slice(1), lastKey: null, revision: get().revision + 1, ...keepSelection(next.t, get()) });
+    if (next.effect && (!await next.effect.redo() || template !== get().template)) return;
+    set({ committed: !!next.effect, template: next.t, past: [...past, { t: template, effect: next.effect }], future: future.slice(1), lastKey: null, revision: get().revision + 1, ...keepSelection(next.t, get()) });
   },
 
   select: (ids) => set({ selection: [...new Set(ids)], ...(ids.length ? { tab: "element" as const } : {}) }),

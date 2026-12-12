@@ -1,5 +1,5 @@
 import type { Ctx } from "../../../http";
-import { counterValueSchema, setCounterValue } from "../../../../server/counters";
+import { counterResponse, counterValueSchema, setCounterValue } from "../../../../server/counters";
 import { parseBody } from "../../../../server/validate";
 import { requireRole } from "../../../../server/identity";
 
@@ -10,7 +10,13 @@ export async function PUT(req: Request, ctx: Ctx<"/counters/[id]/value">) {
   const { id } = await ctx.params;
   const body = await parseBody(req, counterValueSchema);
   if (!body.ok) return body.res;
-  const c = await setCounterValue(id, body.data);
-  if (!c) return Response.json({ error: "counter not found" }, { status: 404 });
-  return Response.json(c);
+  if (body.data.lastUsed !== undefined) {
+    const adminOnly = requireRole(req, "admin");
+    if (adminOnly) return adminOnly;
+  }
+  return counterResponse(async () => {
+    const c = await setCounterValue(id, body.data);
+    if (!c) return Response.json({ error: "counter not found" }, { status: 404 });
+    return Response.json(c);
+  });
 }

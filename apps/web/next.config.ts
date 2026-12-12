@@ -1,8 +1,7 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  cacheComponents: true,
-  partialPrefetching: true,
+  // Offline reload needs a complete shell. Partial prerendering requires a second RSC request.
   output: "standalone",
   // Workspace packages ship TypeScript source.
   transpilePackages: ["@labebal/core", "@labebal/app"],

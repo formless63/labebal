@@ -7,7 +7,7 @@ Bluetooth or USB printers.
 ## Run it
 
 ```sh
-docker run -d --name labebal -p 3000:3000 -v labebal-data:/data --restart unless-stopped ghcr.io/formless63/labebal:latest
+docker run -d --name labebal -p 127.0.0.1:3000:3000 -v labebal-data:/data --restart unless-stopped ghcr.io/formless63/labebal:latest
 ```
 
 Open <http://localhost:3000>. A new labebal opens on the Label Muncher, so you
@@ -20,7 +20,7 @@ services:
   labebal:
     image: ghcr.io/formless63/labebal:latest
     restart: unless-stopped
-    ports: ["3000:3000"]
+    ports: ["127.0.0.1:3000:3000"]
     volumes: ["labebal-data:/data"]
 volumes:
   labebal-data:
@@ -28,8 +28,8 @@ volumes:
 
 ::: warning Other devices need HTTPS
 Browsers only allow Bluetooth and USB on `localhost` or HTTPS pages. To print
-from another device, put labebal behind a reverse proxy with a certificate. The
-proxy is also what keeps strangers out: labebal has no login of its own. See
+from another device, use an authenticated HTTPS reverse proxy and configure
+roles. Everyone has full admin access by default. See
 [Deploy](/deploy).
 :::
 

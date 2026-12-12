@@ -85,6 +85,7 @@ export class NetworkZplPrinter extends ChunkedPrinter {
       parts.push(canvasToZpl(job.canvas, { qty: job.qty, direction: opts.direction, lengthDots, mediaKind: opts.mediaKind, thermal: opts.thermal, darkness: opts.density }));
     }
     if (control.cancelled) return;
+    control.sentInChunk = countLabels(chunk);
     const res = await fetch(`${apiRoot()}/netprinters/${encodeURIComponent(this.np.id)}/print`, { method: "POST", headers: { "content-type": "text/plain" }, body: parts.join("\n") });
     if (!res.ok) {
       let msg = `${res.status}`;
@@ -107,12 +108,11 @@ export class NetworkZplPrinter extends ChunkedPrinter {
       this.applyStatus(s);
       if (!s.reachable) throw new Error(s.error ?? "Lost the printer");
       if (s.problem && (s.headOpen || s.paperOut || s.ribbonOut || s.overTemp)) throw new Error(s.problem);
-      if (!s.remaining && !s.queued) {
+      if (s.remaining === 0 && s.queued === 0 && !s.paused && !s.problem) {
         report(n);
         return;
       }
     }
-    // The printer never said it was done; it has the job, so count it.
-    report(n);
+    throw new Error("Printer confirmation timed out. Check the last legible label.");
   }
 }

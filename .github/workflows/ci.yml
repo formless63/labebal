@@ -23,3 +23,22 @@ jobs:
       - run: pnpm test
       - run: pnpm --filter "./packages/*" build
       - run: pnpm packs check packages/app/packs/examples
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+      LABEBAL_SCHEDULER: "off"
+      LABEBAL_BACKUP_INTERVAL_HOURS: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps --only-shell chromium
+      - run: env -u DATABASE_URL LABEBAL_DATA_DIR="$RUNNER_TEMP/build-db" pnpm build
+      - run: node scripts/browser.mjs
+        timeout-minutes: 3

@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { IconChevronDown, IconChevronRight, IconPencil, IconPlus, IconRotate, IconTrash } from "@tabler/icons-react";
 import { toast } from "sonner";
 import { COUNTER_ID, formatCounter, type CounterDef, type CounterReset, type CounterScope } from "@labebal/core";
+import { useCan } from "../auth/me-client";
 import { confirmDialog } from "../../components/dialogs";
 import { Button } from "../../components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../../components/ui/dialog";
@@ -59,6 +60,7 @@ export function CountersSection() {
 function CounterRow({ c, onEdit }: { c: CounterInfo; onEdit: () => void }) {
   const [open, setOpen] = useState(false);
   const { remove, setValue } = useCounterActions();
+  const paused = c.values.filter((v) => v.paused);
   const single = c.scope === "global";
   const main = single ? (c.values.find((v) => v.key === "") ?? null) : null;
   return (
@@ -71,16 +73,16 @@ function CounterRow({ c, onEdit }: { c: CounterInfo; onEdit: () => void }) {
             <span className="block text-xs text-muted-foreground">{describe(c)}</span>
           </span>
         </button>
-        {single && <NextEditor c={c} v={main} />}
+        {single && !main?.paused && <NextEditor c={c} v={main} />}
         {!single && <span className="text-xs text-muted-foreground">{c.values.length} sequence{c.values.length === 1 ? "" : "s"}</span>}
-        <Button size="icon-sm" variant="ghost" title="Edit counter" onClick={onEdit}>
+        <Button size="icon-sm" variant="ghost" disabled={!!paused.length} title="Edit counter" onClick={onEdit}>
           <IconPencil />
         </Button>
         <Button
           size="icon-sm"
           variant="ghost"
           title="Reset: the next print starts again"
-          disabled={!c.values.length}
+          disabled={!c.values.length || !!paused.length}
           onClick={async () =>
             (await confirmDialog({ title: `Reset "${c.name}"?`, description: `The next print starts at ${c.start}${single ? "" : " for every sequence"}.`, confirmLabel: "Reset" })) &&
             setValue.mutate({ id: c.id }, { onError: err })
@@ -92,7 +94,7 @@ function CounterRow({ c, onEdit }: { c: CounterInfo; onEdit: () => void }) {
           size="icon-sm"
           variant="ghost"
           className="text-destructive"
-          title="Delete counter"
+          disabled={!!paused.length} title="Delete counter"
           onClick={async () =>
             (await confirmDialog({ title: `Delete "${c.name}"?`, description: "Its numbers and log are removed. Templates using it start again at its start number (as a new counter).", confirmLabel: "Delete", destructive: true })) &&
             remove.mutate(c.id, { onError: err })
@@ -101,8 +103,31 @@ function CounterRow({ c, onEdit }: { c: CounterInfo; onEdit: () => void }) {
           <IconTrash />
         </Button>
       </div>
+      {paused.map((v) => <Reconcile key={v.key} c={c} v={v} />)}
       {open && <CounterDetails c={c} />}
     </li>
+  );
+}
+
+function Reconcile({ c, v }: { c: CounterInfo; v: CounterValueInfo }) {
+  const admin = useCan("admin");
+  const { setValue } = useCounterActions();
+  const [draft, setDraft] = useState("");
+  const lastUsed = Number(draft);
+  const valid = draft.trim() !== "" && Number.isInteger(lastUsed) && lastUsed >= -2147483648 && lastUsed <= 2147483646;
+  return (
+    <div className="flex flex-wrap items-center gap-2 rounded border border-amber-500 p-2">
+      <span>Paused after restore · {v.key || "global"} · minimum next {v.next}</span>
+      {admin ? <>
+        <label className="flex items-center gap-2">Last number used outside the database
+          <Input type="number" className="w-32" value={draft} onChange={(e) => setDraft(e.target.value)} />
+        </label>
+        <Button size="sm" disabled={!valid || setValue.isPending}
+          onClick={() => setValue.mutate({ id: c.id, key: v.key, lastUsed }, { onError: err })}>
+          Resume{valid && ` at ${Math.max(v.next, lastUsed + 1)}`}
+        </Button>
+      </> : <span>Ask an administrator to reconcile this sequence.</span>}
+    </div>
   );
 }
 
@@ -155,11 +180,11 @@ function CounterDetails({ c }: { c: CounterInfo }) {
               <tr key={v.key} className="border-t">
                 <td className="py-1 pr-2 break-all">{keyLabel(v.key)}</td>
                 <td className="py-1 pr-2">
-                  <NextEditor c={c} v={v} keyName={v.key} />
+                  {v.paused ? "Paused" : <NextEditor c={c} v={v} keyName={v.key} />}
                 </td>
                 <td className="py-1 pr-2">{c.reset === "change" ? (v.watched ?? "") : v.period}</td>
                 <td className="py-1 text-right">
-                  <Button size="xs" variant="ghost" onClick={() => setValue.mutate({ id: c.id, key: v.key }, { onError: err })}>
+                  <Button size="xs" disabled={v.paused} variant="ghost" onClick={() => setValue.mutate({ id: c.id, key: v.key }, { onError: err })}>
                     Reset
                   </Button>
                 </td>

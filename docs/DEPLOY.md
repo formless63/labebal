@@ -7,9 +7,14 @@ over Web Bluetooth / Web Serial; the server only talks to network (ZPL) printers
 ## Run it
 
 ```sh
-docker run -d --name labebal -p 3000:3000 -v labebal-data:/data --restart unless-stopped ghcr.io/formless63/labebal:latest
+docker run -d --name labebal -p 127.0.0.1:3000:3000 -v labebal-data:/data --restart unless-stopped ghcr.io/formless63/labebal:latest
 # -> http://localhost:3000 (Bluetooth works on localhost)
 ```
+
+The example binds only to loopback. Everyone who reaches the unconfigured app
+has administrator privileges, including archive download. For a shared install,
+remove the port mapping, use an authenticated reverse proxy on a private Docker
+network and configure roles below.
 
 Images are built for amd64 and arm64. `latest` follows the `main` branch; pin a
 release with a version tag such as `0.1.0`.
@@ -21,10 +26,10 @@ docker compose up -d --build
 ```
 
 On first start the server runs the Drizzle migrations and sets up the
-built-in packs (the first request to `/api/library` triggers it). Check:
+built-in packs (the first request to `/api/ready` triggers it). Check:
 
 ```sh
-curl http://localhost:3000/api/library   # { templates: [...], labels: [...] }
+curl -i http://localhost:3000/api/ready   # HTTP 204 after database initialization
 docker inspect --format '{{.State.Health.Status}}' labebal
 ```
 
@@ -45,8 +50,7 @@ behind a TLS reverse proxy.
 ### Behind Pangolin
 
 1. In Pangolin, add a resource (HTTP) for a hostname such as
-   `labels.example.com`, target `http://<docker-host>:3000` (or the container
-   name if Newt runs on the same Docker network).
+   `labels.example.com`, targeting the container on a private Docker network.
 2. Pangolin terminates TLS, so the browser sees HTTPS and Bluetooth works.
 3. Leave the port unpublished (`ports:` removed) if Newt reaches the container
    on a shared network; then the only way in is through Pangolin.
@@ -211,14 +215,29 @@ Settings > Stock and ribbons.
 
 ## Backups
 
-### Built in (no downtime)
+### Built in
 
-**Settings > Backup** downloads one zip with everything: templates and their
-versions, labels, datasets (+ rows), stock runs, print history, uploaded
-images / fonts / icons, tokens, and any other `label_*` table (counters,
-settings, connected GitHub accounts **with their tokens**...). The same page restores a zip: **Replace** wipes labebal and
-loads the backup, **Merge** only adds what is missing. A backup taken by a
-newer labebal restores with a warning (columns this version lacks are skipped).
+Only admins can list, create, download or restore archives. **Settings > Backup**
+includes integration credentials, webhook secrets and connected account tokens.
+For ordinary sharing use **Export as pack**, which includes selected designs and
+content without integration credentials. Review the selected data before sharing.
+If earlier versions were shared with less trusted users, review proxy logs for
+access to `/api/backup` and its subpaths. Rotate exposed credentials if needed.
+
+Rehearse recovery in an isolated empty database with outbound jobs disabled
+(`LABEBAL_SCHEDULER=off`). Back up the destination first. Stop active printing
+and edits, then inspect the affected tables and warnings before confirming.
+**Replace** clears only application tables and refuses external foreign key
+dependencies. **Merge** adds missing records. Both hold database locks during
+restore. Replace retains existing counter definitions absent from the archive.
+
+After either operation, open **Settings > Counters**. For each paused scope,
+check printed labels and external records, enter the highest number already
+used and confirm the next number. The first reservation starts above that
+number and all known reservations. Configured automatic resets then resume.
+If recovering onto a new database, also enter any counters and scopes created
+since the backup before allowing prints. Keep a separate record of those
+numbers. A database backup cannot account for later physical output.
 
 While the server runs it also writes **scheduled backups** to the data volume:
 

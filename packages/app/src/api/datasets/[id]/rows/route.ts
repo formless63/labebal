@@ -1,5 +1,5 @@
 import type { Ctx } from "../../../http";
-import { addRows, deleteRows, getDatasetMeta, patchRows, queryRows } from "../../../../server/datasets";
+import { addRows, deleteRows, getDatasetMeta, patchRows, queryRows, undoImport } from "../../../../server/datasets";
 import { parseBody } from "../../../../server/validate";
 import { parseRowQuery, rowsAddSchema, rowsDeleteSchema, rowsPatchSchema } from "../../../../server/validate-data";
 import { requireRole } from "../../../../server/identity";
@@ -20,8 +20,14 @@ export async function POST(req: Request, ctx: Ctx<"/datasets/[id]/rows">) {
   const { id } = await ctx.params;
   const body = await parseBody(req, rowsAddSchema);
   if (!body.ok) return body.res;
-  const r = await addRows(id, body.data.rows, { mode: body.data.mode, keyColumn: body.data.key });
-  return r ? Response.json(r) : notFound();
+  try {
+    const data = body.data;
+    if ("undo" in data) return Response.json(await undoImport(id, data.undo));
+    const r = await addRows(id, data.rows, { mode: data.mode, keyColumn: data.key, review: data.review, token: data.token });
+    return r ? Response.json(r) : notFound();
+  } catch (e) {
+    return Response.json({ error: (e as Error).message }, { status: 409 });
+  }
 }
 
 /** Merge cells into several rows: `{ updates: [{ id, values: { column: text } }] }`. */

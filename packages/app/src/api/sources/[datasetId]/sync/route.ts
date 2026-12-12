@@ -7,6 +7,8 @@ export async function POST(req: Request, ctx: Ctx<"/sources/[datasetId]/sync">) 
   const denied = requireRole(req, "editor");
   if (denied) return denied;
   const { datasetId } = await ctx.params;
-  const r = await syncSource(datasetId);
+  const body = await req.json().catch(() => null);
+  if (!body?.token || typeof body.token !== "string") return Response.json({ error: "Review the source before syncing." }, { status: 409 });
+  const r = await syncSource(datasetId, body.token);
   return r ? Response.json(r) : Response.json({ error: "no source linked" }, { status: 404 });
 }

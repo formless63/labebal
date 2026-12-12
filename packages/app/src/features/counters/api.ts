@@ -7,6 +7,7 @@ import { apiRoot } from "../../lib/base";
 
 export interface CounterValueInfo {
   key: string;
+  paused: boolean;
   next: number;
   nextNow: number;
   period: string;
@@ -59,8 +60,8 @@ export function useCounterActions() {
     save: useMutation({ mutationFn: (d: CounterDef) => fetch(`${apiRoot()}/counters`, jsonInit("POST", d)).then((r) => json<CounterInfo>(r)), onSuccess: done }),
     remove: useMutation({ mutationFn: (id: string) => fetch(`${apiRoot()}/counters/${encodeURIComponent(id)}`, { method: "DELETE" }).then((r) => json<void>(r)), onSuccess: done }),
     setValue: useMutation({
-      mutationFn: ({ id, key, next }: { id: string; key?: string; next?: number }) =>
-        fetch(`${apiRoot()}/counters/${encodeURIComponent(id)}/value`, jsonInit("PUT", { key, next })).then((r) => json<CounterInfo>(r)),
+      mutationFn: ({ id, key, next, lastUsed }: { id: string; key?: string; next?: number; lastUsed?: number }) =>
+        fetch(`${apiRoot()}/counters/${encodeURIComponent(id)}/value`, jsonInit("PUT", { key, next, lastUsed })).then((r) => json<CounterInfo>(r)),
       onSuccess: done,
     }),
   };

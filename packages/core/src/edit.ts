@@ -4,7 +4,8 @@
  * Every function is immutable: it returns a new tree (sharing untouched
  * subtrees) and never mutates its input. Framework-free.
  */
-import { BOUND_PROPS, walk, type FrameNode, type Label, type LabelNode, type Template } from "./schema";
+import { visitBindings, visitOverrides } from "./bindings";
+import { placeholdersIn, walk, type FrameNode, type Label, type LabelNode, type Template } from "./schema";
 import type { Box } from "./layout";
 
 /* ------------------------------------------------------------------ ids */
@@ -406,55 +407,39 @@ export function renamePlaceholder(text: string, oldKey: string, newKey: string) 
   return text.replace(new RegExp(`\\{\\{(\\s*)${escapeRe(oldKey)}(\\s*(?:[:|][^}]*)?)\\}\\}`, "g"), `{{$1${newKey}$2}}`);
 }
 
-const renameInNode = <T extends Partial<LabelNode>>(n: T, type: LabelNode["type"] | undefined, oldKey: string, newKey: string): T => {
-  const prop = type ? (BOUND_PROPS as Record<string, string>)[type] : undefined;
-  const rec = n as Record<string, unknown>;
-  if (!prop || typeof rec[prop] !== "string") return n;
-  const next = renamePlaceholder(rec[prop] as string, oldKey, newKey);
-  return next === rec[prop] ? n : ({ ...n, [prop]: next } as T);
-};
-
-/**
- * Rename a field: its definition and every `{{key}}` placeholder in the tree and
- * in variant patches. No-op if `newKey` is already used by another field.
- */
 export function renameField(t: Template, oldKey: string, newKey: string): Template {
-  if (oldKey === newKey || !newKey || t.fields.some((f) => f.key === newKey)) return t;
-  const types = new Map<string, LabelNode["type"]>();
-  walk(t.root, (n) => types.set(n.id, n.type));
-  const rec = (n: LabelNode): LabelNode => {
-    const r = renameInNode(n, n.type, oldKey, newKey);
-    return r.type === "frame" ? { ...r, children: r.children.map(rec) } : r;
-  };
-  return {
-    ...t,
-    fields: t.fields.map((f) => (f.key === oldKey ? { ...f, key: newKey } : f)),
-    root: rec(t.root) as FrameNode,
-    variants: t.variants?.map((v) => ({
-      ...v,
-      patches: Object.fromEntries(Object.entries(v.patches).map(([id, p]) => [id, renameInNode(p, types.get(id), oldKey, newKey)])),
-    })),
-  };
+  if (oldKey === newKey || !newKey || !t.fields.some((f) => f.key === oldKey) || t.fields.some((f) => f.key === newKey)) return t;
+  const next = structuredClone(t);
+  next.fields.find((f) => f.key === oldKey)!.key = newKey;
+  visitBindings(next, (text) => renamePlaceholder(text, oldKey, newKey), true);
+  for (const { when, then } of next.rules?.rules ?? []) {
+    if (when.column === oldKey) when.column = newKey;
+    if (then.values) moveField(then.values, oldKey, newKey);
+  }
+  return next;
 }
 
-/** Same rename applied to a label's values (so existing labels keep their data). */
+function moveField(values: Record<string, string>, from: string, to: string) {
+  if (!Object.hasOwn(values, from)) return;
+  if (Object.hasOwn(values, to)) throw new Error(`Field "${to}" already contains data.`);
+  values[to] = values[from];
+  delete values[from];
+}
+
 export function renameLabelField(l: Label, oldKey: string, newKey: string): Label {
-  if (!(oldKey in l.values) || oldKey === newKey) return l;
-  const values = { ...l.values, [newKey]: l.values[oldKey] };
-  delete values[oldKey];
-  return { ...l, values };
+  if (oldKey === newKey) return l;
+  const next = structuredClone(l);
+  moveField(next.values, oldKey, newKey);
+  visitOverrides(next.overrides, (text) => renamePlaceholder(text, oldKey, newKey));
+  return next;
 }
 
-/** Ids of nodes whose bound text uses `{{key}}`. */
 export function nodesUsingField(t: Template, key: string) {
-  const re = new RegExp(`\\{\\{\\s*${escapeRe(key)}\\s*(?::[^}]*)?\\}\\}`);
-  const ids: string[] = [];
-  walk(t.root, (n) => {
-    const prop = (BOUND_PROPS as Record<string, string>)[n.type];
-    const v = prop ? (n as unknown as Record<string, unknown>)[prop] : undefined;
-    if (typeof v === "string" && re.test(v)) ids.push(n.id);
-  });
-  return ids;
+  const ids = new Set<string>();
+  visitBindings(t, (raw, id) => {
+    if (id && placeholdersIn(raw).includes(key)) ids.add(id);
+  }, true);
+  return [...ids];
 }
 
 /* ------------------------------------------------------ align / snapping */

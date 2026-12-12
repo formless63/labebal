@@ -18,6 +18,7 @@ import {
   type PrinterProfile,
   type Template,
 } from "@labebal/core";
+import type { PrintContext } from "../labels/print";
 import { isInverted, usePrintContext } from "../labels/context";
 import { useFontsReady } from "../labels/printer";
 
@@ -85,8 +86,9 @@ export function usePreflight(target: PreflightTarget | null, delayMs = 0): Prefl
 }
 
 /** Issues for a library label with the workspace's print settings (printer, size, margin, invert all). */
-export function useLabelPreflight(template: Template | undefined, label: Label | undefined): PreflightIssue[] | null {
-  const { settings, printer, size } = usePrintContext();
+export function useLabelPreflight(template: Template | undefined, label: Label | undefined, target?: PrintContext): PreflightIssue[] | null {
+  const toolbar = usePrintContext();
+  const { settings, printer, size } = target ?? toolbar;
   return usePreflight(
     template && label ? { template, label, invert: isInverted(label, template, settings.invertAll), size, printer, marginMm: settings.marginMm } : null,
   );

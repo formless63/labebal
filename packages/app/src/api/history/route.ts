@@ -21,6 +21,7 @@ export async function GET(req: Request) {
       from: get("from"),
       to: get("to"),
       before: get("before"),
+      beforeId: get("beforeId"),
       voided: voided === "exclude" || voided === "only" ? voided : undefined,
       labelId: get("labelId"),
       limit: Number(get("limit")) || undefined,
@@ -38,9 +39,25 @@ const snapshotItem = z.object({
   invert: z.boolean(),
   values: z.record(z.string(), z.string().max(10_000)).optional(),
   overrides: z.record(z.string(), z.record(z.string(), z.unknown())).optional(),
+  dots: z.string().max(4_000_000).regex(/^data:image\/png;base64,iVBORw0KGgo[A-Za-z0-9+/=]+$/).optional(),
+  requestId: z.string().max(200).optional(),
+  lineId: z.string().max(200).optional(),
+  revision: z.string().length(64).optional(),
+  position: z.number().int().positive().optional(),
+  copy: z.number().int().positive().optional(),
+  copies: z.number().int().positive().optional(),
+  seq: z.number().int().optional(),
+  numbers: z.record(z.string(), z.object({ n: z.number().int(), format: z.string().max(100).optional() })).optional(),
+  codes: z.array(z.string()).optional(),
+  uncertain: z.boolean().optional(),
   thumb: z.string().max(200_000).optional(),
 });
-const recordSchema = historySchema.extend({ items: z.array(snapshotItem).min(1).max(5000) });
+const recordSchema = historySchema.extend({
+  items: z.array(snapshotItem).min(1).max(5000),
+  eventId: z.uuid().optional(),
+  printedAt: z.iso.datetime({ offset: true }).optional(),
+  operator: z.string().nullable().optional(),
+});
 
 /** Record a print (called by the browser after each print job). */
 export async function POST(req: Request) {
@@ -50,8 +67,14 @@ export async function POST(req: Request) {
   if (!body.ok) return body.res;
   // Signed in through the proxy: that is who printed (the per-browser name is the fallback).
   const me = getIdentity(req);
-  const data = body.data as Parameters<typeof recordPrint>[0];
-  const entry = await recordPrint(me.signedIn ? { ...data, who: me.display } : data);
+  const { eventId, printedAt, operator, ...data } = body.data;
+  if (operator !== undefined && operator !== (me.signedIn ? me.user : null)) {
+    return Response.json({ error: "Return to the original operator to send this print." }, { status: 409 });
+  }
+  const id = eventId ? `h-event-${eventId}` : `h-${crypto.randomUUID()}`;
+  const entry = await recordPrint(me.signedIn ? { ...data, who: me.display } : data, id, printedAt ? new Date(printedAt) : undefined);
+  // Concurrent attempts and lost responses acknowledge the winning insert only.
+  if (!entry) return Response.json({ id });
   void emitWebhook("print", entry);
   return Response.json(entry, { status: 201 });
 }

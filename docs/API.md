@@ -43,9 +43,11 @@ curl -H "Authorization: Bearer $TOKEN" $LABEBAL/api/v1/templates
 ## POST /api/v1/labels
 
 Create or update labels. Identify each label either by `id`, or by
-`templateId` + `key` (your record key, e.g. a SKU): the id is then
-`l-<template without t->-<key slug>`, e.g. `t-drawer-bin` + `SCR-M3-8` ->
-`l-drawer-bin-scr-m3-8`, so sending the same key again updates the same label.
+`templateId` + `key`. Keep the returned ID for links. API keys match exactly
+within a template, including punctuation, case, whitespace and Unicode.
+Datasets use a separate namespace unless explicitly linked to API keys.
+Existing QR IDs remain valid. If a legacy record lacks enough information
+to match a key or was edited independently, review it and specify its ID.
 
 ```sh
 # One label
@@ -67,7 +69,7 @@ the existing name, then the key), `values` (field key -> text; numbers are
 turned into text), optional `overrides`, `invert`, `tags`.
 
 Response: `{"created": [ids], "updated": [ids], "errors": [{"index": 1, "error": "unknown templateId ..."}]}`
-(status 400 only when nothing could be saved).
+(status 400 for invalid or conflicting input. The whole batch is rejected).
 
 ## POST /api/v1/datasets/:id/rows
 
@@ -92,10 +94,10 @@ key column chosen on the dataset's "Label design" tab), `applyLabels`
 
 Response: `{"added": 1, "updated": 1, "rows": 17, "labels": {"created": 1, "updated": 16, "labelIds": [...], "skipped": []}}`
 
-Up to 50,000 rows per request; the server writes them in batches and never
-loads the dataset's existing rows (only their keys), so pushing 5,000 rows
-into a large dataset takes about a second. Send bigger imports in several
-requests.
+Up to 50,000 rows per dataset. Keys must be unique and nonblank when
+upserting. The server counts changed rows and writes in batches inside a
+transaction. With `applyLabels`, a label conflict also rolls back row changes
+and returns HTTP 409.
 
 ## GET /api/v1/datasets/:id/rows
 
@@ -185,7 +187,7 @@ curl -X POST $LABEBAL/api/v1/print-requests \
 ```
 
 Body: `labelId`, or `templateId` with `key` and/or `values` (a key without
-values must name an existing label `l-<template>-<key>`; with values the label
+values must identify an existing label by exact key. With values the label
 is created / updated on approval, tagged `inbox`), `name`, `qty` (1-999,
 default 1), `note`, `requestedBy` (free text shown in the inbox).
 
@@ -230,9 +232,10 @@ server process (see "Background jobs" below).
 ## Live data sources
 
 A dataset can follow a Google Sheet, a CSV URL or a JSON API (Data > a
-dataset > **Live source**). The **server** fetches it on "Sync now" or every N
-minutes and upserts rows by the key column (no key: every sync replaces all
-rows). JSON: `Rows at` is a JSONPath-ish selector (`$.data.items[*]`,
+dataset > **Live source**). Manual sync previews the rows and checks the
+review token against the feed again on application. A schedule requires a key
+and retains missing rows. Replacement without a key requires manual review.
+An invalid, empty or oversized response leaves the table unchanged. For JSON, `Rows at` is a JSONPath-ish selector (`$.data.items[*]`,
 `results`, empty = the first array found); columns map a name to a path inside
 each row (`sku`, `attrs.size`, `tags[0]`; none = every field, nested ones as
 `a.b`). An optional header (e.g. `Authorization: Bearer ...`) is stored on the

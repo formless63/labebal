@@ -49,6 +49,11 @@ second copy of React. Start the server from the app's own folder, or set
 
 ## Server
 
+Create one server per process. A second mount throws before it can change the
+first server’s database or identity. Share the instance across route modules.
+When server startup and routes are bundled separately, cache the instance on
+`globalThis` as in the standalone app. Use separate processes for distinct hosts.
+
 ```ts
 import { createLabebalServer } from "@labebal/app/server";
 
@@ -74,6 +79,13 @@ export { handle as GET, handle as POST, handle as PUT, handle as PATCH, handle a
 Then call `labebal.start()` once at server start (Next: `instrumentation.ts`)
 for background work (data-source syncs, webhook retries, backups), or pass
 `jobs: "host"` and call `labebal.runJobs()` from your own job runner every ~30 s.
+Both routes run the same due work. In host mode `start()` starts no timers.
+`GET ${basePath}/api/ready` checks the database without reading the library or
+calling your user callback. It returns 204 when ready and 503 on failure.
+
+Backups use the module’s migration ledger and only its declared tables.
+Replace refuses external foreign key dependencies. For recovery and serial
+reconciliation see [Backups](DEPLOY.md#backups).
 
 ### Options (`LabebalServerOptions`)
 
@@ -183,8 +195,8 @@ packages as `.tgz` files. Point both at the same release, and override the copy
 ```json
 {
   "dependencies": {
-    "@labebal/core": "https://github.com/formless63/labebal/releases/download/v0.1.3/labebal-core-0.1.3.tgz",
-    "@labebal/app": "https://github.com/formless63/labebal/releases/download/v0.1.3/labebal-app-0.1.3.tgz"
+    "@labebal/core": "https://github.com/formless63/labebal/releases/download/v0.2.0/labebal-core-0.2.0.tgz",
+    "@labebal/app": "https://github.com/formless63/labebal/releases/download/v0.2.0/labebal-app-0.2.0.tgz"
   },
   "overrides": { "@labebal/core": "$@labebal/core" }
 }
@@ -197,7 +209,7 @@ for a dependency of a dependency unless told otherwise:
 ```yaml
 blockExoticSubdeps: false
 overrides:
-  "@labebal/core": https://github.com/formless63/labebal/releases/download/v0.1.3/labebal-core-0.1.3.tgz
+  "@labebal/core": https://github.com/formless63/labebal/releases/download/v0.2.0/labebal-core-0.2.0.tgz
 ```
 
 ## Versions

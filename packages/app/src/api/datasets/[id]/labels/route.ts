@@ -16,7 +16,7 @@ export async function POST(req: Request, ctx: Ctx<"/datasets/[id]/labels">) {
   if (!body.ok) return body.res;
   const { rowIds, filter } = body.data;
   try {
-    const r = await applyDatasetLabels(id, rowIds ? { rowIds } : filter ? { filter } : {});
+    const r = await applyDatasetLabels(id, rowIds ? { rowIds } : filter ? { filter } : {}, body.data);
     return r ? Response.json(r) : Response.json({ error: "not found" }, { status: 404 });
   } catch (e) {
     return Response.json({ error: (e as Error).message }, { status: 400 });

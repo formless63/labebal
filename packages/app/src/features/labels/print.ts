@@ -1,34 +1,11 @@
 "use client";
-/**
- * Print pipeline. Each stage lives in its own file so features can extend it
- * independently:
- *   1. preload assets               (core)
- *   2. plan the run: copies order (collation), range, continue-from   core print-plan.ts
- *   3. build jobs (per-copy for {{seq}}/{{copy}} tokens)   print-jobs.ts   [elements]
- *   4. apply printer calibration    calibration.ts          [media]
- *   5. send to printer in chunks    core LabelPrinter drivers (pause / resume / cancel, per-label progress)
- *   6. count roll / ribbon usage    features/printers/store.ts
- *   7. record history               history-client.ts       [data]
- */
 import {
-  consumableKey,
-  expandCopies,
-  feedOf,
-  mediaKindById,
-  needsPerCopyRender,
-  parseLabelRange,
-  pickPositions,
-  preloadAssets,
-  runsOf,
-  thermalFor,
-  usageEstimate,
-  usageLevel,
+  consumableKey, feedOf, mediaKindById, parseLabelRange, thermalFor, usageEstimate, usageLevel, validateQuantities, stableJson, sha256Hex,
+  type PrintPage, type RunResult,
   type Collation,
-  type Label,
   type LabelSize,
   type Library,
   type MediaKind,
-  type PrintJob,
   type PrintTaskName,
   type LabelPrinter,
   type PrinterProfile,
@@ -38,13 +15,17 @@ import {
 } from "@labebal/core";
 import { toast } from "sonner";
 import { confirmDialog } from "../../components/dialogs";
-import { printerSetup, shortModel } from "../printers/targets";
+import { printerKey, printerSetup, shortModel } from "../printers/targets";
+import { hardwareIssue } from "../station/hardware";
 import { usePrinterStore } from "../printers/store";
-import { applyCalibration } from "./calibration";
-import { recordHistory } from "./history-client";
-import { buildJobs, preparePrint, reservedByItem, withPrintValues, type ItemReservation } from "./print-jobs";
+import { useRunStore, type StoppedRun } from "./print-recovery";
+import { reviewProof, verifyProof } from "./print-proof";
+import { prepareHistory, recordHistory, type HistoryHandoff } from "./history-client";
+import { decodeDots, preparePages, type Item, type Prepared } from "./print-jobs";
 import { printers } from "./printer";
-import type { PrintSettings } from "./store";
+import { queueSaved, type QueueItem, type PrintSettings } from "./store";
+import { canPrint, getScope } from "../auth/session";
+import { beginRun, checkpoint, finishRun, withRunLock } from "./print-storage";
 
 export interface PrintContext {
   settings: PrintSettings;
@@ -59,6 +40,8 @@ export interface PrintOptions {
   source?: string;
   /** Print-time form answers, template id -> field key -> value (from `askForPrintValues`). */
   printValues?: Record<string, Record<string, string>>;
+  /** Mixed lots retain their known values. These answers fill blanks only. */
+  fillMissing?: Record<string, string[]>;
   /** Persistent counter numbers reserved for this print (set by `preparePrint`, recorded in history). */
   counters?: ReservedRange[];
   /** Order of multiple copies: "grouped" 1,1,2,2 (default) or "collated" 1,2,1,2. */
@@ -71,8 +54,10 @@ export interface PrintOptions {
   connection?: LabelPrinter;
   /** Cancels the run. */
   signal?: AbortSignal;
-  /** Filled in by printLabels before history is recorded: how the run went. */
-  outcome?: PrintOutcome;
+  plan?: Prepared;
+  queueIds?: string[];
+  queueLines?: QueueItem[];
+  previous?: PrintOutcome;
 }
 
 /** How a run ended (also passed to history). Label numbers count the labels selected for this print. */
@@ -80,6 +65,14 @@ export interface PrintOutcome {
   status: RunStatus;
   /** Labels printed by this call. */
   printed: number;
+  uncertain: number;
+  unsent: number;
+  operatorVerified?: boolean;
+  interrupted?: boolean;
+  /** Each physical attempt has its own identity, even for the same job and copy. */
+  attemptId?: string;
+  /** A finalized outcome waiting for durable history, never a request to print. */
+  handoff?: HistoryHandoff;
   /** Labels in the selection (range applied). */
   total: number;
   /** First label printed by this call (1 unless continuing). */
@@ -108,132 +101,188 @@ export class PrintStoppedError extends Error {
 
 /** How many labels a print will produce (after collation and range); error text for a bad range. */
 export function countRun(items: { qty: number }[], range?: string) {
-  const total = items.reduce((n, i) => n + Math.max(0, Math.trunc(i.qty) || 0), 0);
+  let total: number;
+  try {
+    total = validateQuantities(items.map((i) => i.qty));
+  } catch (e) {
+    return { total: 0, count: 0, error: (e as Error).message };
+  }
   const r = parseLabelRange(range ?? "", total);
   return r.ok ? { total, count: r.count, error: null } : { total, count: 0, error: r.error };
 }
 
-/**
- * Render labels at printer resolution and print them. Resolves with the
- * outcome when every label printed; throws PrintStoppedError (with the
- * outcome) when cancelled or stopped part-way.
- */
-export async function printLabels(lib: Library, items: { label: Label; qty: number }[], ctx0: PrintContext, opts: PrintOptions = {}): Promise<PrintOutcome> {
+const inUse = new Set<LabelPrinter>();
+
+export async function printLabels(lib: Library, items: Item[], ctx: PrintContext, opts: PrintOptions = {}): Promise<PrintOutcome> {
+  const scope = getScope();
+  if (!scope || !canPrint()) throw new Error("Sign in with print access first.");
+  await queueSaved(scope);
   const connection = opts.connection ?? printers.primary;
+  if (inUse.has(connection)) throw new Error("This printer already has a job in progress.");
+  inUse.add(connection);
+  try {
+    const jobId = opts.plan?.jobId ?? crypto.randomUUID();
+    return await withRunLock(jobId, () => dispatch(lib, items, ctx, opts, connection, scope, jobId));
+  } finally {
+    inUse.delete(connection);
+  }
+}
+
+async function dispatch(lib: Library, items: Item[], ctx0: PrintContext, opts: PrintOptions, connection: LabelPrinter, scope: string, jobId: string): Promise<PrintOutcome> {
+  if (opts.previous) await connection.refresh();
   const snap = connection.getSnapshot();
-  if (!snap.connected) throw new Error("Printer not connected");
+  if (!snap.connected || snap.busy) throw new Error("Printer disconnected or busy.");
   if (snap.model && snap.model !== ctx0.printer.model)
-    throw new Error(`The connected printer is a ${shortModel(snap.model)}, but these labels are set up for the ${ctx0.printer.name}. Pick the printer in the toolbar first.`);
+    throw new Error(`The connected printer is a ${shortModel(snap.model)}. Select it in the toolbar first.`);
+  const key = printerKey(snap);
   const setup = printerSetup(snap, ctx0);
   const ctx = setup.ctx;
-
-  // Stock that needs a ribbon on a printer without one (or similar): ask first.
+  const issue = hardwareIssue(snap, ctx, globalThis.navigator?.onLine !== false);
+  if (issue) throw new Error(issue);
   const thermal = thermalFor(ctx.printer, ctx.settings.material, snap.live?.thermal);
   if (thermal.problem && !(await confirmDialog({ title: "Stock and printer don't match", description: thermal.problem, confirmLabel: "Print anyway" })))
-    throw new PrintStoppedError({ status: "cancelled", printed: 0, total: 0, startAt: 1, printerId: connection.id, printerName: setup.profile?.name || shortModel(snap.model), mediaKind: setup.mediaKind });
-
-  // Plan: copies in print order, then the range.
-  const wanted = items.filter((i) => i.qty > 0);
-  const entries = expandCopies(wanted.map((i) => i.qty), opts.collation ?? "grouped");
-  const range = parseLabelRange(opts.range ?? "", entries.length);
-  if (!range.ok) throw new Error(range.error);
-  const selected = pickPositions(entries, range.ranges);
-  const startAt = Math.max(1, Math.min(Math.trunc(opts.startAt ?? 1), selected.length + 1));
-
-  const templateOf = (l: Label) => lib.templates.find((t) => t.id === l.templateId);
-  const perCopy = wanted.map((i) => {
-    const t = templateOf(i.label);
-    return !!t && needsPerCopyRender(t, i.label);
-  });
-  // {{seq}} numbers follow the full run, so printing labels 40-80 gives the same numbers as printing all.
-  const seqStart = Number.isFinite(opts.seqStart) ? Math.trunc(opts.seqStart!) : 1;
-  const seqAt: number[] = [];
-  let seq = seqStart;
-  for (const e of entries) {
-    seqAt[e.position] = seq;
-    if (perCopy[e.item]) seq++;
-  }
-
-  const outcomeBase = { total: selected.length, startAt, printerId: connection.id, printerName: setup.profile?.name || shortModel(snap.model), mediaKind: setup.mediaKind, printTask: setup.printTask };
-  const todo = selected.slice(startAt - 1);
-  if (!todo.length) return { ...outcomeBase, status: "done", printed: 0 };
-
-  const used = [...new Set(todo.map((e) => e.item))];
-  for (const t of lib.templates) {
-    const ls = used.filter((i) => wanted[i].label.templateId === t.id).map((i) => withPrintValues(wanted[i].label, opts));
-    if (ls.length) await preloadAssets(t, ls, { seq: seqStart, copy: 1 });
-  }
-
-  // Persistent counters: reserve numbers for exactly the copies printed by this call,
-  // then give each run its slice (copies of an item take consecutive numbers in print order).
-  const printedPerItem = wanted.map((w, i) => ({ label: w.label, qty: todo.filter((e) => e.item === i).length }));
-  opts = await preparePrint(lib, printedPerItem, opts);
-  const reservations = reservedByItem(lib, printedPerItem, opts);
-  const consumed = new Map<number, number>();
-  const sliceFor = (item: number, count: number): ItemReservation | undefined => {
-    const r = reservations.get(item);
-    if (!r) return undefined;
-    const off = consumed.get(item) ?? 0;
-    consumed.set(item, off + count);
-    return {
-      seqFrom: r.seqFrom !== undefined ? r.seqFrom + off : undefined,
-      counters: Object.fromEntries(Object.entries(r.counters).map(([id, c]) => [id, { from: c.from + off, format: c.format }])),
-    };
+    throw new Error("Print canceled.");
+  const target = await sha256Hex(stableJson({
+    key, model: ctx.printer.model, dpi: ctx.printer.dpi, headDots: ctx.printer.headDots,
+    width: ctx.size.widthMm, height: ctx.size.heightMm, direction: feedOf(ctx.size), gap: ctx.size.gapMm,
+    media: setup.mediaKind, material: ctx.settings.material, ribbon: ctx.settings.ribbon, thermal: thermal.kind,
+    roll: snap.roll?.barcode, cassette: snap.media, printTask: setup.printTask,
+  }));
+  if (opts.plan && opts.plan.target !== target) throw new Error("Reconnect the original printer and select the original roll, stock and ribbon.");
+  const plan = opts.plan ?? { ...await preparePages(lib, items, ctx, opts), jobId, target };
+  const total = plan.pages.length;
+  const startAt = opts.startAt ?? 1;
+  if (!Number.isSafeInteger(startAt) || startAt < 1 || startAt > total + 1) throw new Error("Invalid start position.");
+  const source = opts.source ?? "label";
+  const printerName = setup.profile?.name || shortModel(snap.model);
+  const emit = (kind: string) => {
+    if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("labebal:print", { detail: { kind, jobId: plan.jobId, source, queueIds: [...new Set(plan.pages.map((p) => p.lineId).filter(Boolean))] } }));
   };
-
-  // Jobs: one page per run of the same label; labels without per-copy tokens render once.
-  const once = new Map<number, HTMLCanvasElement>();
-  const jobs: PrintJob[] = [];
-  for (const run of runsOf(todo)) {
-    const { label } = wanted[run.item];
-    if (perCopy[run.item]) {
-      const reserved = sliceFor(run.item, run.count);
-      jobs.push(...buildJobs(lib, [{ label, qty: run.count, copyFrom: run.firstCopy, copies: run.copies, reserved }], ctx, reserved?.seqFrom !== undefined ? opts : { ...opts, seqStart: seqAt[run.from] }));
-    } else {
-      let canvas = once.get(run.item);
-      if (!canvas) {
-        canvas = buildJobs(lib, [{ label, qty: 1, copies: run.copies, reserved: { counters: {} } }], ctx, { ...opts, seqStart: seqAt[run.from] })[0].canvas;
-        once.set(run.item, canvas);
-      }
-      jobs.push({ canvas, qty: run.count, name: label.name });
+  const proof = opts.startAt === undefined && (plan.variable || plan.issues.length > 0 || total > 5000);
+  if (proof) {
+    const description = [printerName, ctx.size.name, ctx.settings.material, snap.roll?.barcode ?? snap.media?.type].filter(Boolean).join(" · ");
+    if (!(await reviewProof(plan, description))) {
+      if (plan.issues.length) emit("proof-conflict");
+      throw new Error("Print canceled before dispatch.");
     }
   }
-  const calibrated = applyCalibration(jobs, ctx);
-  // The roll as it was before printing (niimbluelib re-reads the tag afterwards).
-  const rollBefore = connection.getSnapshot().roll;
-
-  const result = await connection.print(calibrated, {
-    density: ctx.settings.density,
-    // N1-style 14 mm rolls print turned on any printer (see LabelSize.feed).
-    direction: feedOf(ctx.size),
-    labelType: mediaKindById(setup.mediaKind).labelType,
-    printTask: setup.printTask,
-    signal: opts.signal,
-    label: { widthMm: ctx.size.widthMm, heightMm: ctx.size.heightMm, gapMm: ctx.size.gapMm },
-    mediaKind: setup.mediaKind,
-    thermal: thermal.kind,
-  });
-
-  const outcome: PrintOutcome = {
-    ...outcomeBase,
-    status: result.status,
-    printed: result.printed,
-    error: result.error,
-    nextLabel: result.status === "done" ? undefined : startAt + result.printed,
+  if (source.startsWith("reprint:") && opts.startAt === undefined) emit("reprint");
+  if (opts.previous?.handoff) throw new Error("Save the previous history before continuing.");
+  const base = { attemptId: crypto.randomUUID(), total, startAt, printerId: connection.id, printerName, mediaKind: setup.mediaKind, printTask: setup.printTask };
+  if (scope !== getScope() || !canPrint()) throw new Error("The print session changed.");
+  const recovery = {
+    id: jobId, printerId: connection.id, printerKey: key, printerName, plan, ctx,
+    opts: { source, range: opts.range }, queueIds: opts.queueIds,
+    outcome: { ...base, status: "failed" as const, nextLabel: startAt, printed: 0, uncertain: 0, unsent: total - startAt + 1 },
   };
-
-  // Count what came out per roll / ribbon (RFID serial).
-  if (result.printed && rollBefore) countUsage(rollBefore, result.printed);
-
-  // History: what was actually printed, per label.
-  const printedEntries = todo.slice(0, result.printed);
-  const perItem = new Map<number, number>();
-  for (const e of printedEntries) perItem.set(e.item, (perItem.get(e.item) ?? 0) + 1);
-  const printedItems = [...perItem].map(([i, qty]) => ({ label: wanted[i].label, qty }));
-  if (printedItems.length) await recordHistory(lib, printedItems, ctx, { ...opts, outcome }).catch((e) => console.warn("history not recorded", e));
-
-  if (result.status !== "done") throw new PrintStoppedError(outcome);
+  await beginRun(scope, recovery, opts.previous, opts.queueLines);
+  let printed = 0;
+  async function send(from: number, to: number): Promise<RunResult> {
+    const current = connection.getSnapshot();
+    if (!current.connected || current.busy || printerKey(current) !== key || current.model !== snap.model || current.roll?.barcode !== snap.roll?.barcode || stableJson(current.media ?? null) !== stableJson(snap.media ?? null))
+      return { status: "failed", error: "The printer or roll changed. Reconnect before continuing.", printed: 0, total: to - from };
+    const issue = hardwareIssue(current, ctx, globalThis.navigator?.onLine !== false);
+    if (issue) return { status: "failed", error: issue, printed: 0, total: to - from };
+    const jobs: PrintPage[] = [];
+    for (let i = from; i < to; i++) {
+      const page = plan.pages[i];
+      if (i > from && page.dots === plan.pages[i - 1].dots && page.name === plan.pages[i - 1].name) jobs[jobs.length - 1].qty++;
+      else jobs.push({ load: () => decodeDots(page.dots), qty: 1, name: page.name });
+    }
+    try {
+      return await connection.print(jobs, {
+        density: ctx.settings.density, direction: feedOf(ctx.size), labelType: mediaKindById(setup.mediaKind).labelType,
+        printTask: setup.printTask, signal: opts.signal, mediaKind: setup.mediaKind, thermal: thermal.kind,
+        beforeChunk: async (confirmed, count) => {
+          if (scope !== getScope() || !canPrint()) throw new Error("Print session expired.");
+          const nextLabel = from + confirmed + 1;
+          await checkpoint(scope, jobId, {
+            ...base, status: "failed", interrupted: true, nextLabel, printed: nextLabel - startAt,
+            uncertain: count, unsent: total - nextLabel + 1 - count, error: "Interrupted during handoff. Check the last legible copy.",
+          });
+        },
+        label: { widthMm: ctx.size.widthMm, heightMm: ctx.size.heightMm, gapMm: ctx.size.gapMm },
+      });
+    } catch (e) {
+      // Third-party drivers may throw outside the normal RunResult contract.
+      return { status: "failed", error: String(e), printed: 0, total: to - from, uncertain: to - from };
+    }
+  }
+  const verifiedFrom = opts.previous?.interrupted ? opts.previous.startAt : opts.previous?.nextLabel;
+  if (verifiedFrom && startAt > verifiedFrom) {
+    // Verification can itself be interrupted. Persist the decision before advancing
+    // to the next physical attempt so recovery cannot count those copies twice.
+    const verified: PrintOutcome = {
+      ...base, attemptId: crypto.randomUUID(), status: startAt > total ? "done" : "cancelled",
+      operatorVerified: true, startAt: verifiedFrom, printed: startAt - verifiedFrom,
+      uncertain: 0, unsent: total - startAt + 1, nextLabel: startAt > total ? undefined : startAt,
+    };
+    await saveOutcome(scope, { ...recovery, outcome: verified });
+    if (startAt > total) return verified;
+  }
+  const first = startAt - 1;
+  const checkFirst = proof && total > 1;
+  let result: RunResult = first === total ? { status: "done", printed: 0, total: 0 } : await send(first, checkFirst ? 1 : total);
+  printed += result.printed;
+  if (checkFirst && result.status === "done" && printed === 1) {
+    if (await verifyProof(plan, () => emit("proof-conflict"))) {
+      result = await send(1, total);
+      printed += result.printed;
+    } else result = { status: "cancelled", printed: 0, total: total - 1 };
+  }
+  const uncertain = result.uncertain ?? 0;
+  const unsent = total - first - printed - uncertain;
+  const status = result.status === "done" && (uncertain || unsent) ? "failed" : result.status;
+  const outcome: PrintOutcome = {
+    ...base, status, printed, uncertain, unsent, error: result.error,
+    nextLabel: status === "done" ? undefined : startAt + printed,
+  };
+  if (uncertain) emit("uncertain");
+  if (status === "done") emit("confirmed");
+  if (printed && snap.roll) countUsage(snap.roll, printed);
+  await saveOutcome(scope, { ...recovery, outcome });
+  if (status !== "done" && scope === getScope()) useRunStore.getState().add({ ...recovery, outcome });
+  if (status !== "done") throw new PrintStoppedError(outcome);
   return outcome;
+}
+
+/** The saved checkpoint bridges the station and outbox databases. Never post
+ * until recovery knows the final outcome and every batch's permanent ID. */
+async function saveOutcome(scope: string, run: StoppedRun) {
+  const pending = { ...run, outcome: { ...run.outcome, handoff: prepareHistory(run.plan, run.outcome) } };
+  try {
+    await checkpoint(scope, run.id, pending.outcome);
+  } catch {
+    throw new Error("Could not save the final print checkpoint. Reload and verify output before continuing.");
+  }
+  try {
+    await commitHistory(scope, pending);
+  } catch (error) {
+    if (scope === getScope()) useRunStore.getState().add(pending);
+    throw error;
+  }
+}
+
+async function commitHistory(scope: string, run: StoppedRun) {
+  await recordHistory(run.plan, run.ctx, run.opts.source ?? "label", run.outcome, scope);
+  const { handoff: _saved, ...outcome } = run.outcome;
+  if (outcome.status === "done") await finishRun(scope, run.id, run.opts.range?.trim() ? undefined : run.queueIds);
+  else await checkpoint(scope, run.id, outcome);
+  return outcome;
+}
+
+/** History-only recovery. A stale tab must first prove it still owns the checkpoint. */
+export async function recoverHistory(run: StoppedRun) {
+  const scope = getScope();
+  if (!scope || !canPrint() || !run.outcome.handoff) throw new Error("No pending history for this operator.");
+  return withRunLock(run.id, async () => {
+    await beginRun(scope, run, run.outcome);
+    const outcome = await commitHistory(scope, run);
+    if (scope !== getScope()) throw new Error("The print session changed.");
+    if (outcome.status === "done") useRunStore.getState().dismiss(run.id);
+    else useRunStore.getState().add({ ...run, outcome });
+    return outcome;
+  });
 }
 
 /** Count printed labels on the roll and ribbon; warn when either runs low. */

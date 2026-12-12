@@ -67,7 +67,7 @@ function PrintForm({ req }: { req: AskRequest }) {
                 return (
                   <div key={f.key} className="space-y-1.5">
                     <Label htmlFor={id}>
-                      {f.prompt || f.label}
+                      {f.prompt || f.label}{g.fillMissing.includes(f.key) && " (blank copies only)"}
                       {f.required && <span className="text-destructive"> *</span>}
                     </Label>
                     {f.askType === "date" ? (

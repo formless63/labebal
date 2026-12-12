@@ -169,13 +169,16 @@ export class PrinterConnection extends ChunkedPrinter {
       for (const job of chunk) {
         if (control.cancelled) break;
         setCurrent(job.name);
-        await task.printPage(ImageEncoder.encodeCanvas(job.canvas, PageColorType.SingleColor, opts.direction), job.qty);
+        const page = ImageEncoder.encodeCanvas(job.canvas, PageColorType.SingleColor, opts.direction);
+        control.sentInChunk += job.qty;
+        await task.printPage(page, job.qty);
         await task.waitForPageFinished();
       }
       if (!control.cancelled) {
         const finished = task.waitForFinished();
         finished.catch(() => {}); // may reject after a cancel
         await untilAborted(finished, control.signal);
+        report(n);
       }
     } finally {
       client.off("printprogress", onProgress);

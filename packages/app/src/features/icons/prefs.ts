@@ -5,7 +5,9 @@
  */
 import { useSyncExternalStore } from "react";
 
-const KEY = "labebal.icons.v1";
+import { getScope, subscribeScope } from "../auth/session";
+
+const key = () => "labebal.icons.v1:" + getScope();
 const MAX_RECENT = 24;
 
 export interface IconPrefs {
@@ -17,10 +19,13 @@ const EMPTY: IconPrefs = { favourites: [], recent: [] };
 let cache: IconPrefs | null = null;
 const listeners = new Set<() => void>();
 
+subscribeScope(() => { cache = null; });
+
 function read(): IconPrefs {
+  if (!getScope()) return EMPTY;
   if (cache) return cache;
   try {
-    const v = JSON.parse(localStorage.getItem(KEY) ?? "null") as Partial<IconPrefs> | null;
+    const v = JSON.parse(localStorage.getItem(key()) ?? "null") as Partial<IconPrefs> | null;
     const list = (x: unknown) => (Array.isArray(x) ? x.filter((s): s is string => typeof s === "string") : []);
     cache = { favourites: list(v?.favourites), recent: list(v?.recent) };
   } catch {
@@ -32,7 +37,7 @@ function read(): IconPrefs {
 function write(next: IconPrefs) {
   cache = next;
   try {
-    localStorage.setItem(KEY, JSON.stringify(next));
+    localStorage.setItem(key(), JSON.stringify(next));
   } catch {
     // Private mode / quota: keep the in-memory copy.
   }
@@ -42,7 +47,7 @@ function write(next: IconPrefs) {
 const subscribe = (l: () => void) => {
   listeners.add(l);
   const onStorage = (e: StorageEvent) => {
-    if (e.key !== KEY) return;
+    if (e.key !== key()) return;
     cache = null;
     l();
   };

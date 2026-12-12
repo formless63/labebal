@@ -64,7 +64,8 @@ describe("mapping", () => {
   });
   it("derives stable ids", () => {
     expect(slugify(" M3 × 8 Socket ")).toBe("m3-8-socket");
-    expect(keyedLabelId("t-drawer-bin", "SCR-M3/8")).toBe("l-drawer-bin-scr-m3-8");
+    expect(keyedLabelId("t-drawer-bin", "SCR-M3/8")).not.toBe(keyedLabelId("t-drawer-bin", "SCR-M3-8"));
+    expect(keyedLabelId("t", "東京")).not.toBe(keyedLabelId("t", "京都"));
   });
 });
 
@@ -83,7 +84,7 @@ describe("datasetToLabels", () => {
   it("builds one label per row with mapping + rules", () => {
     const out = datasetToLabels(d, d.rows, [tpl]);
     expect(out[0].label).toEqual({
-      id: "l-drawer-bin-s-1",
+      id: expect.stringMatching(/^l2-/),
       templateId: "t-drawer-bin",
       name: "S-1",
       values: { title: "M3 screw", spec: "8 mm", icon: "screw" },
@@ -92,7 +93,7 @@ describe("datasetToLabels", () => {
     expect(out[0].matched).toEqual(["r1"]);
     expect(out[1].label.invert).toBe(true);
     expect(out[1].problems).toEqual([expect.stringMatching(/Same key/)]);
-    expect(out[3].label.id).toBe(`l-drawer-bin-${d.rows[3].id}`);
+    expect(out[3].label.id).toMatch(/^l2-/);
     expect(out[3].problems[0]).toMatch(/Key is empty/);
   });
 
@@ -110,12 +111,12 @@ describe("datasetToLabels", () => {
 describe("mergeRows", () => {
   const base: Dataset = { id: "d", name: "d", ...parseTable("SKU,Name\nA,Alpha\nB,Beta") };
   it("upserts by key column (name or id), adds new columns", () => {
-    const r = mergeRows(base, [{ sku: "a", Name: "Alpha 2" }, { SKU: "C", Name: "Gamma", Qty: 5 }], { keyColumn: "SKU" });
+    const r = mergeRows(base, [{ sku: "A", Name: "Alpha 2" }, { SKU: "C", Name: "Gamma", Qty: 5 }], { keyColumn: "SKU" });
     expect(r.added).toBe(1);
     expect(r.updated).toBe(1);
     expect(r.dataset.columns.map((c) => c.id)).toEqual(["sku", "name", "qty"]);
     expect(r.dataset.rows.map((x) => x.values)).toEqual([
-      { sku: "a", name: "Alpha 2", qty: "" },
+      { sku: "A", name: "Alpha 2", qty: "" },
       { sku: "B", name: "Beta", qty: "" },
       { sku: "C", name: "Gamma", qty: "5" },
     ]);

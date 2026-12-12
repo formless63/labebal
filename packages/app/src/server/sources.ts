@@ -8,9 +8,10 @@
 import { and, eq, isNotNull } from "drizzle-orm";
 import { parseTable } from "@labebal/core";
 import { jsonToRecords, normalizeSheetUrl, type SourceField } from "@labebal/core/integrations";
-import { getDb } from "../db";
+import { getDb, type DB } from "../db";
 import { dataSources } from "../db/schema";
-import { addRows, applyDatasetLabels, replaceRows } from "./datasets";
+import { addRows, type ChangeReview } from "./datasets";
+import { digest } from "./label-origin";
 import { safeFetch } from "./safe-fetch";
 import { emitWebhook } from "./webhooks";
 
@@ -63,7 +64,7 @@ const toInfo = (r: Row): SourceInfo => ({
   rowsPath: r.rowsPath,
   fields: r.fields,
   keyColumn: r.keyColumn,
-  mode: r.mode,
+  mode: r.keyColumn ? "upsert" : "replace",
   applyLabels: r.applyLabels,
   intervalMinutes: r.intervalMinutes,
   lastSyncAt: r.lastSyncAt?.toISOString() ?? null,
@@ -89,15 +90,17 @@ export async function getSource(datasetId: string): Promise<SourceInfo | undefin
 
 export async function saveSource(datasetId: string, c: SourceConfig): Promise<SourceInfo> {
   const db = await getDb();
+  if (!c.keyColumn?.trim() && c.intervalMinutes) throw new Error("Choose a key to schedule a sync. Replacement requires review.");
+  const headerValue = c.headerValue === undefined ? await storedHeader(datasetId, c) : c.headerValue;
   const set = {
     kind: c.kind,
     url: c.url.trim(),
     ...(c.headerName !== undefined ? { headerName: c.headerName?.trim() || null } : {}),
-    ...(c.headerValue !== undefined ? { headerValue: c.headerValue || null } : {}),
+    headerValue: headerValue || null,
     rowsPath: c.rowsPath?.trim() || null,
     fields: (c.fields ?? []).filter((f) => f.column.trim() && f.path.trim()),
     keyColumn: c.keyColumn?.trim() || null,
-    mode: c.mode ?? (c.keyColumn ? "upsert" : "replace"),
+    mode: c.keyColumn?.trim() ? "upsert" : "replace",
     applyLabels: c.applyLabels ?? false,
     intervalMinutes: c.intervalMinutes ? Math.max(MIN_INTERVAL_MINUTES, Math.round(c.intervalMinutes)) : null,
     updatedAt: new Date(),
@@ -119,7 +122,7 @@ export async function fetchRecords(c: SourceConfig & { headerValue?: string | nu
   const headers: Record<string, string> = { accept: c.kind === "json" ? "application/json" : "text/csv, text/plain;q=0.9, */*;q=0.1" };
   if (c.headerName?.trim() && c.headerValue) headers[c.headerName.trim().toLowerCase()] = c.headerValue;
   const res = await safeFetch(fetchUrlOf(c), { headers, timeoutMs: SOURCE_TIMEOUT_MS, maxBytes: SOURCE_MAX_BYTES });
-  if (res.status < 200 || res.status >= 300) throw new Error(`HTTP ${res.status} from ${new URL(res.url).host}${res.text ? `: ${res.text.slice(0, 200).trim()}` : ""}`);
+  if (res.status !== 200 || res.headers?.["content-range"] || /rel="?next"?/i.test(String(res.headers?.link ?? ""))) throw new Error(`Expected a complete feed. Received HTTP ${res.status}.`);
   let records: Record<string, string>[];
   let warnings: string[] = [];
   if (c.kind === "json") {
@@ -127,37 +130,55 @@ export async function fetchRecords(c: SourceConfig & { headerValue?: string | nu
     try {
       data = JSON.parse(res.text);
     } catch {
-      throw new Error(`Response is not JSON (starts with "${res.text.slice(0, 40)}")`);
+      throw new Error("Response is not JSON.");
     }
-    records = jsonToRecords(data, { rowsPath: c.rowsPath ?? undefined, fields: c.fields });
+    records = jsonToRecords(data, { rowsPath: c.rowsPath ?? undefined, fields: c.fields, strict: true });
   } else {
     if (/^\s*<(!doctype|html)/i.test(res.text)) throw new Error("Got a web page, not CSV. For Google Sheets share the sheet as 'anyone with the link' or use File > Share > Publish to web > CSV.");
     const t = parseTable(res.text);
     warnings = t.warnings.slice(0, 5);
     records = t.rows.map((r) => Object.fromEntries(t.columns.map((col) => [col.name, r.values[col.id] ?? ""])));
   }
-  const truncated = records.length > MAX_SOURCE_ROWS;
-  if (truncated) records = records.slice(0, MAX_SOURCE_ROWS);
+  if (!records.length || records.length > MAX_SOURCE_ROWS) throw new Error("Sync requires 1–50,000 complete records. No rows changed.");
+  if (warnings.length) throw new Error(warnings[0]);
+  if (records.some((r) => !Object.values(r).some((v) => v.trim()))) throw new Error("Empty record in feed. Check the column mapping.");
+  const truncated = false;
   const columns = [...new Set(records.flatMap((r) => Object.keys(r)))];
   return { records, columns, warnings, truncated };
 }
 
-/** Try a configuration without saving: first rows + columns. */
-export async function previewSource(c: SourceConfig, datasetId?: string) {
-  let headerValue = c.headerValue;
-  if (headerValue === undefined && datasetId) {
-    const db = await getDb();
-    const [r] = await db.select({ v: dataSources.headerValue }).from(dataSources).where(eq(dataSources.datasetId, datasetId));
-    headerValue = r?.v;
+async function storedHeader(datasetId: string, c: SourceConfig) {
+  const db = await getDb();
+  const [r] = await db.select().from(dataSources).where(eq(dataSources.datasetId, datasetId));
+  if (r?.headerValue && (fetchUrlOf(r) !== fetchUrlOf(c) || r.headerName !== (c.headerName?.trim() || null))) {
+    throw new Error("Set or clear the header value when changing the destination or header name.");
   }
+  return r?.headerValue;
+}
+
+function sourceOptions(c: SourceConfig) {
+  const keyColumn = c.keyColumn?.trim() || undefined;
+  return {
+    mode: keyColumn ? "upsert" as const : "replace" as const,
+    keyColumn,
+    applyLabels: !!c.applyLabels,
+    sourceRevision: digest([fetchUrlOf(c), c.kind, c.rowsPath?.trim() || "", c.fields ?? []]),
+  };
+}
+
+/** Preview does not save a schedule or expose the stored authentication header. */
+export async function previewSource(c: SourceConfig, datasetId?: string, review = false) {
+  const headerValue = c.headerValue === undefined && datasetId ? await storedHeader(datasetId, c) : c.headerValue;
   const r = await fetchRecords({ ...c, headerValue });
-  return { total: r.records.length, columns: r.columns, sample: r.records.slice(0, 5), warnings: r.warnings, truncated: r.truncated };
+  const plan = review && datasetId ? await addRows(datasetId, r.records, { ...sourceOptions(c), review: true }) : undefined;
+  return { total: r.records.length, columns: r.columns, sample: r.records.slice(0, 5), warnings: r.warnings, truncated: r.truncated, review: plan?.review };
 }
 
 export interface SyncResult {
   ok: boolean;
   error?: string;
   fetched?: number;
+  review?: Omit<ChangeReview, "token" | "sample">;
   added?: number;
   updated?: number;
   removed?: number;
@@ -170,7 +191,7 @@ export interface SyncResult {
 }
 
 /** Fetch and merge now. Overlapping syncs of the same dataset are refused. */
-export async function syncSource(datasetId: string): Promise<SyncResult | undefined> {
+export async function syncSource(datasetId: string, token?: string): Promise<SyncResult | undefined> {
   const db = await getDb();
   const [src] = await db.select().from(dataSources).where(eq(dataSources.datasetId, datasetId));
   if (!src) return undefined;
@@ -179,39 +200,32 @@ export async function syncSource(datasetId: string): Promise<SyncResult | undefi
   const t0 = Date.now();
   let result: SyncResult;
   try {
-    const { records, warnings, truncated } = await fetchRecords(src);
-    const useKey = src.mode === "upsert" && src.keyColumn;
-    const r = useKey ? await addRows(datasetId, records, { mode: "upsert", keyColumn: src.keyColumn! }) : await replaceRows(datasetId, records);
-    if (!r) throw new Error("dataset not found");
+    if (!src.keyColumn && !token) throw new Error("A replacement requires a reviewed feed. Choose a key for scheduled sync.");
+    const { records } = await fetchRecords(src);
+    const r = await db.transaction(async (tx) => {
+      const [config] = await tx.select({ updatedAt: dataSources.updatedAt }).from(dataSources).where(eq(dataSources.datasetId, datasetId)).for("update");
+      if (config?.updatedAt.getTime() !== src.updatedAt.getTime()) throw new Error("Source settings changed. Review again.");
+      return addRows(datasetId, records, { ...sourceOptions(src), token }, tx as unknown as DB);
+    });
+    if (!r) throw new Error("Dataset not found");
+    const { added, updated, unchanged, conflicts, missing, removed } = r.review;
     result = {
-      ok: true,
-      fetched: records.length,
-      added: r.added,
-      updated: r.updated,
-      removed: "removed" in r ? (r.removed as number) : 0,
-      rows: r.rows,
-      newColumns: r.newColumns,
-      truncated,
-      warnings,
+      ok: true, fetched: records.length, added, updated, removed, rows: r.rows, newColumns: r.newColumns,
+      review: { added, updated, unchanged, conflicts, missing, removed },
+      labels: r.labels ? { created: r.labels.created, updated: r.labels.updated } : undefined,
     };
-    if (src.applyLabels) {
-      try {
-        const l = await applyDatasetLabels(datasetId);
-        if (l) result.labels = { created: l.created, updated: l.updated };
-      } catch (e) {
-        result.labels = { error: (e as Error).message };
-      }
-    }
   } catch (e) {
     result = { ok: false, error: (e as Error).message };
+  }
+  result.ms = Date.now() - t0;
+  try {
+    await db
+      .update(dataSources)
+      .set({ lastSyncAt: new Date(), lastStatus: result.ok ? "ok" : "error", lastError: result.error ?? null, lastResult: result as unknown as Record<string, unknown> })
+      .where(and(eq(dataSources.datasetId, datasetId), eq(dataSources.updatedAt, src.updatedAt)));
   } finally {
     syncing.delete(datasetId);
   }
-  result.ms = Date.now() - t0;
-  await db
-    .update(dataSources)
-    .set({ lastSyncAt: new Date(), lastStatus: result.ok ? "ok" : "error", lastError: result.error ?? null, lastResult: result as unknown as Record<string, unknown> })
-    .where(eq(dataSources.datasetId, datasetId));
   void emitWebhook(result.ok ? "source.synced" : "source.failed", { datasetId, ...result });
   return result;
 }

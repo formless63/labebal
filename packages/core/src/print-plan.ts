@@ -25,9 +25,22 @@ export interface PlanEntry {
   position: number;
 }
 
+export const MAX_PRINT_COPIES = 50_000;
+
+export function validateQuantities(qtys: number[]) {
+  let total = 0;
+  for (const qty of qtys) {
+    if (!Number.isSafeInteger(qty) || qty < 0) throw new Error("Use whole, non-negative copy counts.");
+    total += qty;
+    if (total > MAX_PRINT_COPIES) throw new Error("Select at most 50,000 copies per run.");
+  }
+  return total;
+}
+
 /** Expand per-item quantities into the order labels come out of the printer. */
 export function expandCopies(qtys: number[], collation: Collation = "grouped"): PlanEntry[] {
-  const q = qtys.map((n) => (Number.isFinite(n) ? Math.max(0, Math.trunc(n)) : 0));
+  validateQuantities(qtys);
+  const q = qtys;
   const out: PlanEntry[] = [];
   const push = (item: number, copy: number) => out.push({ item, copy, copies: q[item], position: out.length + 1 });
   if (collation === "grouped") {
@@ -35,8 +48,15 @@ export function expandCopies(qtys: number[], collation: Collation = "grouped"): 
       for (let c = 1; c <= n; c++) push(item, c);
     });
   } else {
-    const max = Math.max(0, ...q);
-    for (let c = 1; c <= max; c++) q.forEach((n, item) => c <= n && push(item, c));
+    let active = q.flatMap((n, i) => n ? [i] : []);
+    for (let c = 1; active.length; c++) {
+      const next: number[] = [];
+      for (const item of active) {
+        push(item, c);
+        if (q[item] > c) next.push(item);
+      }
+      active = next;
+    }
   }
   return out;
 }
@@ -137,6 +157,7 @@ export function skipLabels<J extends Countable>(jobs: J[], n: number): J[] {
  * a failed run resume close to where it stopped.
  */
 export function chunkJobs<J extends Countable>(jobs: J[], size: number): J[][] {
+  validateQuantities(jobs.map((j) => j.qty));
   const max = Math.max(1, Math.trunc(size) || 1);
   const chunks: J[][] = [];
   let cur: J[] = [];
@@ -169,10 +190,15 @@ export interface RunResult {
   printed: number;
   total: number;
   error?: string;
+  /** Handed to the transport, without completion evidence. */
+  uncertain?: number;
+  unsent?: number;
 }
 
 /** Pause / resume / cancel for a print run. Pause and cancel take effect between labels or chunks. */
 export class RunControl {
+  /** Drivers mark handoff before writing, so even a lost reply is ambiguous. */
+  sentInChunk = 0;
   private _paused = false;
   private _cancelled = false;
   private waiters: (() => void)[] = [];
@@ -269,22 +295,21 @@ export async function runChunks<J extends Countable>(
       const size = countLabels(chunks[index]);
       partial = 0;
       emit();
+      control.sentInChunk = 0;
       try {
         await exec(chunks[index], index, (n) => {
-          partial = Math.max(partial, Math.min(size, Math.max(0, Math.trunc(n))));
+          if (!Number.isSafeInteger(n)) return;
+          partial = Math.max(partial, Math.min(size, n));
           emit();
         });
+        if (control.cancelled || partial !== size) throw new Error("The printer did not confirm every copy.");
       } catch (e) {
         printed += partial;
+        const uncertain = Math.max(0, Math.min(size, control.sentInChunk) - partial);
         partial = 0;
-        if (control.cancelled) return { status: "cancelled", printed, total };
-        return { status: "failed", printed, total, error: e instanceof Error ? e.message : String(e) };
-      }
-      if (control.cancelled) {
-        // Stopped inside the chunk: count only what the printer reported.
-        printed += partial;
-        partial = 0;
-        return { status: "cancelled", printed, total };
+        const counts = { printed, total, uncertain, unsent: total - printed - uncertain };
+        if (control.cancelled) return { status: "cancelled", ...counts };
+        return { status: "failed", ...counts, error: e instanceof Error ? e.message : String(e) };
       }
       printed += size;
       partial = 0;

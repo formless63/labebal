@@ -1,12 +1,17 @@
 "use client";
+import { useCan } from "../auth/me-client";
 /** Progress of running prints (per printer) with pause / resume / cancel, and stopped runs to continue. */
 import { useState } from "react";
 import { IconPlayerPause, IconPlayerPlay, IconPlayerStop, IconRefresh, IconX } from "@tabler/icons-react";
 import { toast } from "sonner";
-import type { Label, Library } from "@labebal/core";
+import type { Library } from "@labebal/core";
+import { confirmDialog } from "../../components/dialogs";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { usePrinters } from "../labels/printer";
+import { getScope } from "../auth/session";
+import { recoverHistory } from "../labels/print";
+import { beginRun, finishRun, withRunLock } from "../labels/print-storage";
 import { useLabelStore } from "../labels/store";
 import { printOn, useRunStore, type StoppedRun } from "./runs";
 import { printerKey, shortModel } from "./targets";
@@ -57,7 +62,7 @@ export function StoppedRuns({ lib }: { lib: Library }) {
   return (
     <div className="space-y-2 border-t px-3 py-2">
       {stopped.map((r) => (
-        <StoppedRunCard key={r.id} run={r} lib={lib} />
+        <StoppedRunCard key={r.id + ":" + r.outcome.startAt + ":" + r.outcome.printed} run={r} lib={lib} />
       ))}
     </div>
   );
@@ -69,29 +74,47 @@ function StoppedRunCard({ run, lib }: { run: StoppedRun; lib: Library }) {
   const removeItems = useLabelStore((s) => s.removeItems);
   const o = run.outcome;
   const next = o.nextLabel ?? o.total + 1;
-  const [from, setFrom] = useState(next);
-  // Same slot, else the same physical printer reconnected, else the only connected printer of that model.
-  const live = list.filter((p) => p.connected);
-  const sameModel = live.filter((p) => p.model === run.ctx.printer.model);
-  const conn =
-    live.find((p) => p.id === run.printerId && p.model === run.ctx.printer.model) ??
-    live.find((p) => run.printerKey && printerKey(p) === run.printerKey) ??
-    (sameModel.length === 1 ? sameModel[0] : undefined);
-  const ready = !!conn?.connected && !conn.busy;
-  const items = run.items.map((i) => ({ label: lib.labels.find((l) => l.id === i.labelId), qty: i.qty })).filter((i): i is { label: Label; qty: number } => !!i.label);
   const done = next - 1;
+  const [last, setLast] = useState(o.uncertain ? "" : String(done));
+  const [busy, setBusy] = useState(false);
+  const valid = last !== "" && Number.isInteger(+last) && +last >= 0 && +last <= done + o.uncertain;
+  const from = +last + 1;
+  const conn = list.find((p) => p.connected && p.model === run.ctx.printer.model &&
+    (run.printerKey ? printerKey(p) === run.printerKey : p.id === run.printerId));
+  const allowed = useCan("printer");
+  const ready = allowed && !!conn && !conn.busy && !busy;
+
+  if (o.handoff) return (
+    <div className="space-y-2 rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-xs">
+      <p><b>History pending</b> on {run.printerName} · {done} confirmed · {o.uncertain} uncertain · {o.unsent} unsent</p>
+      <p>Save this result before continuing. No labels will print.</p>
+      <Button size="sm" disabled={busy || !allowed} onClick={async () => {
+        setBusy(true);
+        try {
+          const outcome = await recoverHistory(run);
+          if (outcome.status === "done" && run.queueIds?.length && !run.opts.range?.trim()) removeItems(run.queueIds);
+          toast.success("Print history saved");
+        } catch (e) { toast.error(String(e)); }
+        finally { setBusy(false); }
+      }}>Save history</Button>
+    </div>
+  );
 
   async function go() {
-    if (!conn) return;
-    dismiss(run.id);
+    if (!conn || !valid || !ready) return;
+    setBusy(true);
     try {
-      const out = await printOn(lib, { id: conn.connection.id, key: printerKey(conn), name: run.printerName, ctx: run.ctx, connection: conn.connection }, items, { ...run.opts, startAt: from }, run.queueIds);
+      const out = await printOn(lib, { id: conn.connection.id, key: printerKey(conn), name: run.printerName, ctx: run.ctx, connection: conn.connection },
+        [], { ...run.opts, plan: run.plan, startAt: from, previous: o }, run.queueIds);
       if (out.status === "done") {
-        toast.success(`Finished: printed labels ${from} to ${out.total}`);
-        if (run.queueIds?.length && !run.opts.range) removeItems(run.queueIds);
-      }
+        dismiss(run.id);
+        toast.success(`Finished · ${out.total} labels`);
+        if (run.queueIds?.length && !run.opts.range?.trim()) removeItems(run.queueIds);
+      } else setLast(out.uncertain ? "" : String((out.nextLabel ?? 1) - 1));
     } catch (e) {
       toast.error(String(e));
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -99,31 +122,31 @@ function StoppedRunCard({ run, lib }: { run: StoppedRun; lib: Library }) {
     <div className="space-y-2 rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-xs">
       <div className="flex items-start gap-1">
         <p className="min-w-0 flex-1">
-          <b>{o.status === "cancelled" ? "Stopped" : "Printing stopped"}</b> on the {run.printerName} after {done} of {o.total} labels
+          <b>{o.status === "cancelled" ? "Stopped" : "Printing stopped"}</b> on the {run.printerName} · {done} confirmed · {o.uncertain} uncertain · {o.unsent} unsent
           {o.error ? `: ${o.error}` : "."}
         </p>
-        <Button size="icon-sm" variant="ghost" className="size-6" title="Dismiss" onClick={() => dismiss(run.id)}>
+        <Button size="icon-sm" variant="ghost" className="size-6" title="Dismiss" disabled={busy} onClick={async () => { if (await confirmDialog({ title: "Discard this prepared run?", description: "The queue will be unlocked. Check for duplicates before starting again.", confirmLabel: "Discard" })) {
+            const scope = getScope();
+            if (scope) try {
+              await withRunLock(run.id, async () => {
+                await beginRun(scope, run, o);
+                await finishRun(scope, run.id);
+              });
+              dismiss(run.id);
+            } catch (e) { toast.error(String(e)); }
+          } }}>
           <IconX />
         </Button>
       </div>
-      {next <= o.total && (
-        <div className="flex items-center gap-2">
-          <span className="text-muted-foreground">Continue from label</span>
-          <Input
-            type="number"
-            className="h-7 w-16"
-            min={1}
-            max={o.total}
-            value={from}
-            onChange={(e) => setFrom(Math.max(1, Math.min(o.total, e.target.valueAsNumber || 1)))}
-            aria-label="Continue from label number"
-            title="Check the last label that came out complete; reprint from the next one (or from that one if it is damaged)."
-          />
-          <Button size="sm" className="h-7" disabled={!ready || !items.length} onClick={go} title={ready ? "" : "Connect the printer again first"}>
-            <IconRefresh /> Continue
-          </Button>
-        </div>
-      )}
+      <p>Wait for the printer to stop. Enter the last legible copy number, or 0 if none printed.</p>
+      <div className="flex flex-wrap items-center gap-2">
+        <Input type="number" className="h-7 w-20" min={0} max={done + o.uncertain} value={last}
+          onChange={(e) => setLast(e.target.value)} aria-label="Last legible copy number" />
+        <Button size="sm" className="h-7" disabled={!ready || !valid} onClick={go}>
+          <IconRefresh /> {valid ? from > o.total ? "Mark complete" : `Continue from ${from}` : "Continue"}
+        </Button>
+      </div>
+      {!conn && <p>Reconnect the original printer.</p>}
     </div>
   );
 }

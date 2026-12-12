@@ -1,4 +1,5 @@
 "use client";
+import { useCan } from "../auth/me-client";
 import { IconAlertTriangle, IconPlugConnectedX, IconX } from "@tabler/icons-react";
 import { toast } from "sonner";
 import { THERMAL_NAMES, mediaKindById, thermalFor } from "@labebal/core";
@@ -83,6 +84,7 @@ export function ThermalBadge({ kind, problem }: { kind: "direct" | "transfer"; p
 
 export function PrinterStatus() {
   const p = usePrinter();
+  const canPrint = useCan("printer");
   const setPrinter = useLabelStore((s) => s.setPrinter);
 
   // Follow the connected printer's model.
@@ -106,7 +108,7 @@ export function PrinterStatus() {
             <IconPlugConnectedX />
           </Button>
         )}
-        <ConnectMenu />
+        {canPrint && <ConnectMenu />}
       </div>
     </div>
   );
@@ -116,6 +118,7 @@ export function Toolbar() {
   const { settings, printer, printers } = usePrintContext();
   const set = useLabelStore((s) => s.setSettings);
   const setPrinter = useLabelStore((s) => s.setPrinter);
+  const canPrint = useCan("printer");
   const main = usePrinterTargets().find((t) => t.primary);
   const media = main ? mediaKindById(main.mediaKind) : null;
   // Picking a network printer connects to it (no pairing needed).
@@ -123,7 +126,7 @@ export function Toolbar() {
     setPrinter(model);
     const id = netIdOfModel(model);
     const np = id ? useNetProfiles.getState().list.find((x) => x.id === id) : undefined;
-    if (np && !netConnection(np.id)?.getSnapshot().connected) connectNetworkPrinter(np).catch((e) => toast.error(e instanceof Error ? e.message : String(e)));
+    if (canPrint && np && !netConnection(np.id)?.getSnapshot().connected) connectNetworkPrinter(np).catch((e) => toast.error(e instanceof Error ? e.message : String(e)));
   };
   const { materials, ribbons } = useSwatches();
   const thermal = thermalFor(printer, settings.material, main?.snapshot.live?.thermal);

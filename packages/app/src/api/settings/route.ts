@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { patchBodySchema, type ScopedOp } from "../../features/settings/model";
 import { getIdentity } from "../../server/identity";
 import { applySettingOps, listSettings, scopeOfUser } from "../../server/settings";
@@ -22,9 +23,12 @@ export async function GET(req: Request) {
  * others come back in `denied` with a status (403 = role, 401 = not signed in).
  */
 export async function PATCH(req: Request) {
-  const b = await parseBody(req, patchBodySchema);
+  const b = await parseBody(req, patchBodySchema.extend({ operator: z.string().nullable().optional() }));
   if (!b.ok) return b.res;
   const me = getIdentity(req);
+  if (b.data.operator !== undefined && b.data.operator !== (me.signedIn ? me.user : null)) {
+    return Response.json({ error: "Settings operator changed" }, { status: 409 });
+  }
   const r = await applySettingOps(b.data.ops as ScopedOp[], me, whoFrom(req));
   return Response.json(r, { headers: noStore });
 }

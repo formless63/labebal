@@ -17,6 +17,7 @@
     "url": "git+https://github.com/formless63/labebal.git"
   },
   "devDependencies": {
+    "playwright": "1.64.1",
     "tsdown": "^0.23.7"
   }
 }

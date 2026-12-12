@@ -1,18 +1,13 @@
 "use client";
+import type { Label, Template } from "@labebal/core";
 import { useQueryClient } from "@tanstack/react-query";
-import type { Library } from "@labebal/core";
-import { LIBRARY_KEY } from "../labels/api";
-import { apiRoot } from "../../lib/base";
+import { deleteDocument, flushDependents } from "../labels/documents";
 
-/** Template deletion (the shared library actions only save templates). */
 export function useDeleteTemplate() {
   const qc = useQueryClient();
-  return async (id: string) => {
-    qc.setQueryData<Library>(LIBRARY_KEY, (lib) => (lib ? { ...lib, templates: lib.templates.filter((t) => t.id !== id) } : lib));
-    const r = await fetch(`${apiRoot()}/templates/${encodeURIComponent(id)}`, { method: "DELETE" });
-    if (!r.ok) {
-      await qc.invalidateQueries({ queryKey: LIBRARY_KEY });
-      throw new Error(`${r.status} ${await r.text()}`);
-    }
+  return async (template: Template, labels: Label[]) => {
+    const id = template.id;
+    if (!await flushDependents(id, true)) throw new Error("Resolve failed label edits before deleting this template.");
+    await deleteDocument(qc, "templates", id, { template, labels });
   };
 }

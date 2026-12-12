@@ -9,7 +9,7 @@
  * Framework-free; the data feature evaluates these in the browser (preview) and
  * on the server (create/update labels) with the same code.
  */
-import { applyFilters, type LabelNode } from "./schema";
+import { applyFilters, fillPlaceholders, type RenderContext, type LabelNode } from "./schema";
 
 export type RuleOp = "equals" | "contains" | "startsWith" | "endsWith" | "regex" | "isEmpty";
 
@@ -121,13 +121,13 @@ export const fillFromRow = (text: string, row: Record<string, string>) =>
   text.replace(/\{\{\s*([\w-]+)((?:\|[^}|]*)*)\s*\}\}/g, (m, k: string, chain: string) => (k in row ? applyFilters(row[k], chain) : m));
 
 /** Evaluate a rule set against a row. */
-export function applyRules(row: Record<string, string>, set: RuleSet | undefined): RuleResult {
+export function applyRules(row: Record<string, string>, set: RuleSet | undefined, context?: RenderContext): RuleResult {
   const out: RuleResult = { values: {}, overrides: {}, matched: [] };
   if (!set) return out;
   for (const r of set.rules) {
     if (r.disabled || !testCondition(r.when, row)) continue;
     out.matched.push(r.id);
-    for (const [k, v] of Object.entries(r.then.values ?? {})) out.values[k] = fillFromRow(v, row);
+    for (const [k, v] of Object.entries(r.then.values ?? {})) out.values[k] = context ? fillPlaceholders(v, row, context) : fillFromRow(v, row);
     for (const [id, patch] of Object.entries(r.then.overrides ?? {})) out.overrides[id] = { ...out.overrides[id], ...patch } as Partial<LabelNode>;
     if (r.then.templateId) out.templateId = r.then.templateId;
     if (r.then.invert !== undefined) out.invert = r.then.invert;
@@ -164,10 +164,10 @@ type Resolved<L> = L & { values?: Record<string, string>; overrides?: Record<str
  *
  * `layout()` calls this, so every render path sees the same label.
  */
-export function resolveLabel<L extends RuleLabel>(t: RuleTemplate, label: L | undefined): Resolved<L> | undefined {
+export function resolveLabel<L extends RuleLabel>(t: RuleTemplate, label: L | undefined, context: RenderContext = {}): Resolved<L> | undefined {
   if (!t.rules?.rules.some((r) => !r.disabled)) return label as Resolved<L> | undefined;
   const row = { ...Object.fromEntries(t.fields.map((f) => [f.key, f.default ?? ""])), ...label?.values };
-  const r = applyRules(row, t.rules);
+  const r = applyRules(row, t.rules, context);
   if (!r.matched.length) return label as Resolved<L> | undefined;
   const overrides: Record<string, Partial<LabelNode>> = { ...r.overrides };
   for (const [id, patch] of Object.entries(label?.overrides ?? {})) overrides[id] = { ...overrides[id], ...patch } as Partial<LabelNode>;

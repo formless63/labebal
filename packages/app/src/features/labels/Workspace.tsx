@@ -23,17 +23,14 @@ export function Workspace() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {!p.supported.bluetooth && (
-        <p className="bg-destructive/10 px-4 py-2 text-sm">This browser can&apos;t talk to Bluetooth printers. Open this page in Chrome or Edge.</p>
-      )}
       {p.error && <p className="bg-destructive/10 px-4 py-2 text-sm">{p.error}</p>}
       <Toolbar />
       {isLoading && <p className="m-auto text-muted-foreground">Loading library…</p>}
       {error && <p className="m-auto text-destructive">Could not load the library: {String(error)}</p>}
       {lib && (
-        <main className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[320px_1fr_280px]">
+        <main className="grid min-h-0 flex-1 grid-cols-1 grid-rows-[auto_auto_auto] overflow-auto max-lg:[&>*]:h-[72dvh] lg:grid-cols-[320px_minmax(0,1fr)_280px] lg:grid-rows-1">
           <LabelList lib={lib} />
-          {label ? <LabelEditor lib={lib} label={label} /> : <p className="m-auto text-muted-foreground">Pick a label, or import P-touch files.</p>}
+          {label ? <LabelEditor key={label.id} lib={lib} label={label} /> : <p className="m-auto text-muted-foreground">Pick a label, or import P-touch files.</p>}
           <PrintQueue lib={lib} />
         </main>
       )}

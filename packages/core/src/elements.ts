@@ -88,7 +88,7 @@ setImageSizer(imageSize);
 /** Every distinct value a bound property takes across the base tree, variants and label overrides. */
 function boundValues(t: Template, raw: Pick<Label, "values" | "overrides">, context: RenderContext) {
   // Template rules may set icons / images (same as layout() sees).
-  const label = resolveLabel(t, raw) ?? raw;
+  const label = resolveLabel(t, raw, { ...context, labelId: context.labelId ?? (raw as { id?: string }).id }) ?? raw;
   const values = { ...Object.fromEntries(t.fields.map((f) => [f.key, f.default ?? ""])), ...label.values };
   context = labelContext(t, raw as { id?: string }, values, context);
   const out: { node: LabelNode; value: string }[] = [];

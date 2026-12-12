@@ -68,7 +68,7 @@ describe("PrinterConnection.print", () => {
     const c = new PrinterConnection();
     c.attachClient(client);
     const r = await c.print(jobs(), { density: 2, direction: "left", chunkSize: 3 });
-    expect(r).toEqual({ status: "failed", printed: 5, total: 7, error: "Paper jam" });
+    expect(r).toEqual({ status: "failed", printed: 5, uncertain: 1, unsent: 1, total: 7, error: "Paper jam" });
     expect(tasks[0].options.labelType).toBe(1); // default: with gaps
     expect(c.getSnapshot().error).toBe("Paper jam");
 

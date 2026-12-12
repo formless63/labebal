@@ -1,4 +1,6 @@
 "use client";
+import { trackScan } from "../station/metrics";
+import { useCan } from "../auth/me-client";
 /**
  * Scan: find a label or dataset row by scanning its code. Uses the camera
  * through `BarcodeDetector` where the browser has it (Chrome / Edge on
@@ -90,7 +92,10 @@ export function ScanButton() {
   const input = useRef<HTMLInputElement>(null);
   const router = useRouter();
   const qc = useQueryClient();
-  const enqueue = useLabelStore((s) => s.enqueue);
+  const enqueueLine = useLabelStore((s) => s.enqueueLine);
+  const canPrint = useCan("printer");
+  const canEdit = useCan("editor");
+  const scanStart = useRef(0);
   const select = useLabelStore((s) => s.select);
   // Read once on the client; the button is client-only anyway.
   const [hasDetector] = useState(() => !!detectorCtor());
@@ -98,6 +103,8 @@ export function ScanButton() {
   async function lookup(code: string) {
     const q = code.trim();
     if (!q) return;
+    setResult(null);
+    scanStart.current = performance.now();
     setText(q);
     setCamera(false);
     setBusy(true);
@@ -118,18 +125,26 @@ export function ScanButton() {
     }
   }
 
-  const reprint = (labelId: string, name: string) => {
-    enqueue(labelId, 1);
+  const reprint = async (labelId: string, name: string, started = scanStart.current) => {
+    const id = crypto.randomUUID();
+    try {
+      await enqueueLine({ id, labelId, qty: 1, source: "Scan" });
+      trackScan(id, started);
+    } catch (e) {
+      toast.error(String(e));
+      return;
+    }
     toast.success(`Added ${name} to the print queue`, { action: { label: "Go to Print", onClick: () => router.push("/") } });
   };
 
   async function reprintRow(r: ScanResult["rows"][number]) {
+    const started = scanStart.current;
     if (r.labelExists && r.labelId) return reprint(r.labelId, r.labelId);
     try {
       const a = await send(`${apiRoot()}/datasets/${encodeURIComponent(r.datasetId)}/labels`, "POST", { rowIds: [r.rowId] }).then((x) => json<ApplyResult>(x));
       if (!a.labelIds.length) return toast.error(a.skipped[0]?.reason ?? "No label could be made from this row");
       await qc.invalidateQueries({ queryKey: LIBRARY_KEY });
-      reprint(a.labelIds[0], a.labelIds[0]);
+      await reprint(a.labelIds[0], a.labelIds[0], started);
     } catch (e) {
       toast.error((e as Error).message);
     }
@@ -203,12 +218,13 @@ export function ScanButton() {
                       <Button size="sm" variant="ghost" title="Open the label's page" onClick={() => go(labelPath(l.id))}>
                         <IconFileDescription /> Page
                       </Button>
-                      <Button size="sm" onClick={() => reprint(l.id, l.name)}>
+                      <Button size="sm" disabled={!canPrint} onClick={() => void reprint(l.id, l.name)}>
                         <IconPrinter /> Reprint
                       </Button>
                       <Button
                         size="sm"
                         variant="outline"
+                        disabled={!canEdit}
                         onClick={() => {
                           select(l.id);
                           go("/");
@@ -240,7 +256,7 @@ export function ScanButton() {
                         </div>
                       </div>
                       {r.labelId && (
-                        <Button size="sm" onClick={() => void reprintRow(r)} title={r.labelExists ? "Add its label to the print queue" : "Create its label, then queue it"}>
+                        <Button size="sm" disabled={!canPrint || (!r.labelExists && !canEdit)} onClick={() => void reprintRow(r)} title={r.labelExists ? "Add its label to the print queue" : "Create its label, then queue it"}>
                           <IconPrinter /> {r.labelExists ? "Reprint" : "Make + print"}
                         </Button>
                       )}

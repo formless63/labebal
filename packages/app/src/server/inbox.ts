@@ -5,10 +5,13 @@
  * browser; the server only keeps the requests and their status.
  */
 import { and, count, desc, eq, inArray, lt, type SQL } from "drizzle-orm";
-import { keyedLabelId } from "@labebal/core";
+import type { QueueItem } from "../features/labels/store";
+import { toLabel } from "./library";
+import { labelSchema } from "./validate";
+import { designStamp } from "../features/labels/print-stamp";
 import { getDb } from "../db";
 import { labels, printRequests, templates } from "../db/schema";
-import { upsertLabelsPublic } from "./public-api";
+import { publicLabelId, upsertLabelsPublic } from "./public-api";
 import { emitWebhook } from "./webhooks";
 
 export type RequestStatus = "pending" | "approved" | "rejected";
@@ -30,6 +33,7 @@ export interface PrintRequest {
   decidedBy: string;
   reason: string;
   /** Resolved for display: label / template names (when they exist). */
+  line?: QueueItem;
   labelName?: string;
   templateName?: string;
 }
@@ -47,11 +51,17 @@ export interface NewPrintRequest {
 
 type Row = typeof printRequests.$inferSelect;
 
-const toReq = (r: Row): PrintRequest => ({
-  ...r,
-  createdAt: r.createdAt.toISOString(),
-  decidedAt: r.decidedAt?.toISOString() ?? null,
-});
+// Approved records use their existing JSON column as a durable job envelope.
+// Legacy requests still expose their original field map.
+function toReq(r: Row): PrintRequest {
+  const request: PrintRequest = { ...r, createdAt: r.createdAt.toISOString(), decidedAt: r.decidedAt?.toISOString() ?? null };
+  if (r.status === "approved" && r.labelId && r.values?.approvedJob === r.id && r.values.snapshot) {
+    const snapshot = labelSchema.parse(JSON.parse(r.values.snapshot));
+    request.values = snapshot.values;
+    request.line = { id: r.id, requestId: r.id, labelId: r.labelId, qty: r.qty, snapshot, design: r.values.design, source: r.requestedBy || "Inbox" };
+  }
+  return request;
+}
 
 /** What other systems see (GET /api/v1/print-requests/:id). */
 export const publicView = (r: PrintRequest) => ({
@@ -89,7 +99,13 @@ async function withNames(rs: Row[]): Promise<PrintRequest[]> {
 export async function createRequest(p: NewPrintRequest, tokenName: string): Promise<{ ok: true; request: PrintRequest } | { ok: false; status: number; error: string }> {
   const db = await getDb();
   let labelId = p.labelId ?? null;
-  if (!labelId && p.templateId && p.key && !p.values) labelId = keyedLabelId(p.templateId, p.key);
+  if (!labelId && p.templateId && p.key && !p.values) {
+    try {
+      labelId = await publicLabelId(p.templateId, p.key);
+    } catch (e) {
+      return { ok: false, status: 409, error: (e as Error).message };
+    }
+  }
   if (labelId) {
     const [l] = await db.select({ id: labels.id }).from(labels).where(eq(labels.id, labelId));
     // A key without values must name an existing label; with values it can be created on approval.
@@ -154,34 +170,34 @@ export async function pendingCount(): Promise<number> {
  */
 export async function approveRequest(id: string, p: { qty?: number; who?: string }): Promise<{ ok: true; request: PrintRequest; labelId: string; qty: number } | { ok: false; status: number; error: string }> {
   const db = await getDb();
-  const [r] = await db.select().from(printRequests).where(eq(printRequests.id, id));
-  if (!r) return { ok: false, status: 404, error: "not found" };
-  if (r.status !== "pending") return { ok: false, status: 409, error: `already ${r.status}` };
-  let labelId = r.labelId;
-  if (labelId) {
-    const [l] = await db.select({ id: labels.id }).from(labels).where(eq(labels.id, labelId));
-    if (!l) return { ok: false, status: 409, error: `label "${labelId}" no longer exists` };
-  } else {
-    if (!r.templateId) return { ok: false, status: 409, error: "request has no label or template" };
-    const lid = r.key ? undefined : `l-req-${r.id.slice(3, 11)}`;
-    const up = await upsertLabelsPublic(
-      [{ id: lid, templateId: r.templateId, key: r.key ?? undefined, name: r.name ?? undefined, values: r.values ?? {}, tags: ["inbox"] }],
-      true,
-    );
-    if (up.errors.length) return { ok: false, status: 409, error: up.errors[0].error };
-    labelId = up.created[0] ?? up.updated[0];
-  }
-  const qty = p.qty ?? r.qty;
-  // Status guard in the WHERE: two browsers approving at once only enqueue once.
-  const [u] = await db
-    .update(printRequests)
-    .set({ status: "approved", labelId, qty, decidedAt: new Date(), decidedBy: p.who ?? "" })
-    .where(and(eq(printRequests.id, id), eq(printRequests.status, "pending")))
-    .returning();
-  if (!u) return { ok: false, status: 409, error: "already decided" };
-  const [request] = await withNames([u]);
-  void emitWebhook("request.approved", publicView(request));
-  return { ok: true, request, labelId: labelId!, qty };
+  const result = await db.transaction(async (tx) => {
+    const [r] = await tx.select().from(printRequests).where(eq(printRequests.id, id)).for("update");
+    if (!r) return { ok: false, status: 404, error: "not found" } as const;
+    if (r.status !== "pending") return { ok: false, status: 409, error: `already ${r.status}` } as const;
+    const qty = p.qty ?? r.qty;
+    if (!Number.isInteger(qty) || qty < 1 || qty > 999) return { ok: false, status: 400, error: "Use 1–999 copies." } as const;
+    let labelId = r.labelId;
+    if (!labelId) {
+      if (!r.templateId) return { ok: false, status: 409, error: "request has no label or template" } as const;
+      const up = await upsertLabelsPublic(
+        [{ id: r.key ? undefined : `l-req-${r.id}`, templateId: r.templateId, key: r.key ?? undefined, name: r.name ?? undefined, values: r.values ?? {}, tags: ["inbox"] }],
+        true, tx,
+      );
+      if (up.errors.length) return { ok: false, status: 409, error: up.errors[0].error } as const;
+      labelId = up.created[0] ?? up.updated[0];
+    }
+    const [row] = await tx.select().from(labels).where(eq(labels.id, labelId)).for("share");
+    if (!row) return { ok: false, status: 409, error: `label "${labelId}" no longer exists` } as const;
+    const [template] = await tx.select().from(templates).where(eq(templates.id, row.templateId)).for("share");
+    if (!template) throw new Error("The template disappeared during approval.");
+    const values = { approvedJob: id, snapshot: JSON.stringify(toLabel(row)), design: designStamp(template.doc) };
+    const [u] = await tx.update(printRequests)
+      .set({ status: "approved", values, labelId, qty, decidedAt: new Date(), decidedBy: p.who ?? "" })
+      .where(eq(printRequests.id, id)).returning();
+    return { ok: true, request: { ...toReq(u), labelName: row.name, templateName: template.name }, labelId, qty } as const;
+  });
+  if (result.ok) void emitWebhook("request.approved", publicView(result.request));
+  return result;
 }
 
 export async function rejectRequest(id: string, p: { reason?: string; who?: string }): Promise<{ ok: true; request: PrintRequest } | { ok: false; status: number; error: string }> {

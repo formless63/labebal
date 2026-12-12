@@ -19,6 +19,9 @@ export interface PrintJob {
   name: string;
 }
 
+/** Decode only the current chunk. The complete prepared run can stay compressed. */
+export type PrintPage = PrintJob | { load: () => Promise<HTMLCanvasElement>; qty: number; name: string };
+
 export interface PrintRunProgress {
   /** Labels printed so far. */
   done: number;
@@ -115,6 +118,8 @@ export interface PrintRunOptions {
   /** Cancels the run when aborted. */
   signal?: AbortSignal;
   onProgress?: (p: RunProgress) => void;
+  /** Durably checkpoint the next ambiguous range before sending any bytes. */
+  beforeChunk?: (confirmed: number, count: number) => Promise<void>;
   /** The label as cut: for printers that need its physical size (ZPL label length, Brother tape). */
   label?: { widthMm: number; heightMm: number; gapMm?: number };
   /** How labels are found on the media. */
@@ -146,7 +151,7 @@ export interface LabelPrinter {
    * Never throws for print errors: the result says how many labels were printed
    * and why it stopped.
    */
-  print(jobs: PrintJob[], opts: PrintRunOptions): Promise<RunResult>;
+  print(jobs: PrintPage[], opts: PrintRunOptions): Promise<RunResult>;
 }
 
 export const emptySnapshot = (id?: string): PrinterSnapshot => ({ id, connected: false, busy: false, paused: false, model: null, status: "Not connected", error: null, progress: null, roll: null, device: null, live: null, printTask: null, media: null });
@@ -218,7 +223,7 @@ export abstract class ChunkedPrinter implements LabelPrinter {
 
   protected abstract printChunk(chunk: PrintJob[], opts: PrintRunOptions, report: (doneInChunk: number) => void, control: RunControl, setCurrent: (name: string) => void): Promise<void>;
 
-  async print(jobs: PrintJob[], opts: PrintRunOptions): Promise<RunResult> {
+  async print(jobs: PrintPage[], opts: PrintRunOptions): Promise<RunResult> {
     this.checkReady();
     if (this.run) throw new Error("This printer is already printing");
     const todo = skipLabels(jobs, opts.skip ?? 0);
@@ -232,9 +237,18 @@ export abstract class ChunkedPrinter implements LabelPrinter {
     };
     this.set({ busy: true, paused: false, error: null, progress: { done: 0, total, current } });
     try {
+      let confirmed = 0;
       const result = await runChunks(
         chunkJobs(todo, opts.chunkSize ?? this.defaultChunk),
-        (chunk, _i, report) => this.printChunk(chunk, opts, report, control, setCurrent),
+        async (chunk, _i, report) => {
+          const pages = await Promise.all(chunk.map(async (job) =>
+            "load" in job ? { name: job.name, qty: job.qty, canvas: await job.load() } : job,
+          ));
+          const count = countLabels(chunk);
+          if (!control.cancelled) await opts.beforeChunk?.(confirmed, count);
+          if (!control.cancelled) await this.printChunk(pages, opts, report, control, setCurrent);
+          confirmed += count;
+        },
         control,
         (p) => {
           this.set({ paused: p.paused, progress: { done: p.done, total: p.total, current, chunk: p.chunk, chunks: p.chunks } });

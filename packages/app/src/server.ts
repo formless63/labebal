@@ -14,7 +14,7 @@ import path from "node:path";
 import { handleApi, apiSegments } from "./api/handler";
 import { getDb, migrateDb, HOST_MIGRATIONS_TABLE, type DB } from "./db";
 import * as schema from "./db/schema";
-import { startBackupSchedule } from "./server/backup";
+import { sql } from "drizzle-orm";
 import { apiBase, assetsDir, featureOn, host, identityOfUser, migrationsFolder, rememberIdentity, setHost, type HostUser, type LabebalServerOptions } from "./server/host";
 import { ensureScheduler, runJobs } from "./server/scheduler";
 
@@ -75,6 +75,16 @@ export function createLabebalServer(options: LabebalServerOptions = {}): Labebal
   async function handler(req: Request): Promise<Response> {
     const segments = apiSegments(req.url, base);
     if (!segments) return Response.json({ error: "Not found" }, { status: 404 });
+    if (segments.length === 1 && segments[0] === "ready") {
+      if (req.method !== "GET" && req.method !== "HEAD") return new Response(null, { status: 405, headers: { allow: "GET, HEAD" } });
+      const headers = { "cache-control": "no-store" };
+      try {
+        await (await getDb()).execute(sql`select 1`);
+        return new Response(null, { status: 204, headers });
+      } catch {
+        return new Response(null, { status: 503, headers });
+      }
+    }
     if (segments[0] === "static") return serveStatic(segments.slice(1));
     if (disabled(segments)) return Response.json({ error: "Not found" }, { status: 404 });
     const user = host().user;
@@ -91,18 +101,14 @@ export function createLabebalServer(options: LabebalServerOptions = {}): Labebal
     ready: async () => {
       await getDb();
     },
-    start: () => {
-      ensureScheduler();
-      startBackupSchedule();
-    },
+    start: ensureScheduler,
     runJobs,
   };
 }
 
 /** Run labebal's migrations on a database yourself (host option `migrate: false`). */
 export async function migrateLabebal(db: DB, options: Pick<LabebalServerOptions, "filesDir"> = {}) {
-  if (options.filesDir) setHost({ ...host(), filesDir: options.filesDir });
-  await migrateDb(db);
+  await migrateDb(db, HOST_MIGRATIONS_TABLE, options.filesDir ? path.resolve(options.filesDir, "drizzle") : migrationsFolder());
 }
 
 export { migrationsFolder };

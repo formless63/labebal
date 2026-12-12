@@ -69,9 +69,12 @@ export interface LabebalServerOptions {
 
 type HostState = LabebalServerOptions & { basePath: string };
 
-const g = globalThis as unknown as { __labebalHost?: HostState };
+const g = globalThis as unknown as { __labebalHost?: HostState; __labebalMounted?: boolean; __labebalDb?: Promise<DB> };
 
 export function setHost(options: LabebalServerOptions) {
+  if (g.__labebalMounted || g.__labebalDb)
+    throw new Error("Only one Labebal server can be mounted per process. Reuse the existing instance.");
+  g.__labebalMounted = true;
   g.__labebalHost = { ...options, basePath: normalizeBase(options.basePath) };
 }
 

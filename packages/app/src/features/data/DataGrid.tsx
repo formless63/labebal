@@ -4,7 +4,7 @@
  * the server in pages as you scroll (TanStack Virtual keeps only the visible
  * rows in the DOM); cell edits are optimistic and patched in batches.
  */
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { keepPreviousData, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { IconArrowDown, IconArrowUp, IconColumnInsertRight, IconPlus, IconRowInsertBottom, IconSearch, IconTrash, IconX } from "@tabler/icons-react";
@@ -17,7 +17,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { Input } from "../../components/ui/input";
 import { cn } from "../../lib/utils";
 import {
-  createCellSaver,
+  type createCellSaver,
   emptySelection,
   fetchRows,
   isSelected,
@@ -115,6 +115,8 @@ const Cell = memo(function Cell({ value, label, onChange }: { value: string; lab
 });
 
 export interface GridProps {
+  saver: ReturnType<typeof createCellSaver>;
+  flush: () => Promise<void>;
   datasetId: string;
   columns: DataColumn[];
   keyColumn?: string;
@@ -127,24 +129,19 @@ export interface GridProps {
   onTotal?: (n: number) => void;
 }
 
-export function DataGrid({ datasetId, columns, keyColumn, onColumnsChange, query, onQueryChange, selection, onSelect, onTotal }: GridProps) {
+export function DataGrid({ saver, flush, datasetId, columns, keyColumn, onColumnsChange, query, onQueryChange, selection, onSelect, onTotal }: GridProps) {
   const qc = useQueryClient();
   const { addRows, deleteRows } = useDatasetActions();
   const [search, setSearch] = useState(query.q ?? "");
   const scrollRef = useRef<HTMLDivElement>(null);
-  const saver = useMemo(() => createCellSaver(datasetId, (e) => toast.error(`Could not save: ${e.message}`)), [datasetId]);
-
   // Debounced server-side search.
   useEffect(() => {
     const t = setTimeout(() => search.trim() !== (query.q ?? "") && onQueryChange({ ...query, q: search.trim() || undefined }), 250);
     return () => clearTimeout(t);
   }, [search, query, onQueryChange]);
 
-  // Flush pending edits when leaving (keepalive survives navigation).
-  useEffect(() => () => void saver.flush(true), [saver]);
-
   const pageQuery = (p: number) => ({
-    queryKey: [...rowsKey(datasetId), query, p] as const,
+    queryKey: [...rowsKey(datasetId), "page", query, p] as const,
     queryFn: () => fetchRows(datasetId, { ...query, offset: p * PAGE, limit: PAGE }),
     staleTime: Infinity,
     placeholderData: keepPreviousData,
@@ -176,7 +173,7 @@ export function DataGrid({ datasetId, columns, keyColumn, onColumnsChange, query
 
   const setCell = (rowId: string, col: string, v: string) => {
     saver.set(rowId, col, v);
-    qc.setQueriesData<RowPage>({ queryKey: rowsKey(datasetId) }, (pg) =>
+    qc.setQueriesData<RowPage>({ queryKey: [...rowsKey(datasetId), "page"] }, (pg) =>
       pg && pg.rows.some((r) => r.id === rowId) ? { ...pg, rows: pg.rows.map((r) => (r.id === rowId ? { ...r, values: { ...r.values, [col]: v } } : r)) } : pg,
     );
   };
@@ -185,8 +182,8 @@ export function DataGrid({ datasetId, columns, keyColumn, onColumnsChange, query
   const count = selectionSize(selection, total);
 
   async function addRow() {
-    await saver.flush();
     try {
+      await flush();
       await addRows.mutateAsync({ id: datasetId, rows: [{}], mode: "append" });
       setSearch("");
       onQueryChange({});
@@ -225,8 +222,8 @@ export function DataGrid({ datasetId, columns, keyColumn, onColumnsChange, query
       destructive: true,
     });
     if (!ok) return;
-    await saver.flush();
     try {
+      await flush();
       const r = await deleteRows.mutateAsync(
         selection.mode === "ids" ? { id: datasetId, rowIds: [...selection.ids] } : { id: datasetId, filter: { ...selection.filter, excludeIds: [...selection.except] } },
       );
@@ -320,7 +317,7 @@ export function DataGrid({ datasetId, columns, keyColumn, onColumnsChange, query
                         <Checkbox checked={sel} onCheckedChange={(on) => onSelect(toggleSelected(selection, r.id, !!on))} aria-label="Select row" />
                       </div>
                       {columns.map((c) => (
-                        <Cell key={c.id} value={r.values[c.id] ?? ""} label={c.name} onChange={(val) => setCell(r.id, c.id, val)} />
+                        <Cell key={c.id} value={saver.value(r.id, c.id) ?? r.values[c.id] ?? ""} label={c.name} onChange={(val) => setCell(r.id, c.id, val)} />
                       ))}
                     </>
                   ) : (

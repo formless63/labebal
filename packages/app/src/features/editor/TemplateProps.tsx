@@ -4,13 +4,13 @@ import { useState } from "react";
 import { IconPencil, IconPlus, IconTrash, IconX } from "@tabler/icons-react";
 import { toast } from "sonner";
 import { useQueryClient } from "@tanstack/react-query";
-import { matchesRule, newId, nodesUsingField, renameField, renameLabelField, sizePrinterName, type FieldDef, type Library, type Template, type Variant } from "@labebal/core";
+import { matchesRule, newId, nodesUsingField, sizePrinterName, type FieldDef, type Template, type Variant } from "@labebal/core";
 import { cn } from "../../lib/utils";
 import { confirmDialog } from "../../components/dialogs";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { Textarea } from "../../components/ui/textarea";
-import { LIBRARY_KEY, useLibraryActions } from "../labels/api";
+import { renameWithPreview } from "./rename";
 import { useLabelStore } from "../labels/store";
 import { SeqCounterPicker } from "../counters/SeqCounterPicker";
 import { AskAtPrintSettings } from "../print-form/AskAtPrintSettings";
@@ -146,27 +146,25 @@ export function FieldsPanel() {
 function FieldRow({ field }: { field: FieldDef }) {
   const t = useEditor((s) => s.template)!;
   const qc = useQueryClient();
-  const actions = useLibraryActions();
   const [key, setKey] = useState(field.key);
   const used = nodesUsingField(t, field.key);
   const update = (p: Partial<FieldDef>, k?: string) => commitT((x) => ({ ...x, fields: x.fields.map((f) => (f.key === field.key ? { ...f, ...p } : f)) }), k);
 
-  const applyKey = () => {
+  const applyKey = async () => {
     const next = slug(key);
     if (next === field.key) return setKey(field.key);
     if (t.fields.some((f) => f.key === next)) {
       toast.error(`There is already a field called "${next}".`);
       return setKey(field.key);
     }
-    // Keep existing labels' data under the new name; undo / redo move it back and forth too.
-    const relabel = (from: string, to: string) => {
-      const current = qc.getQueryData<Library>(LIBRARY_KEY);
-      for (const l of current?.labels ?? []) if (l.templateId === t.id && from in l.values) actions.saveLabel(renameLabelField(l, from, to), { immediate: true });
-    };
     const old = field.key;
-    relabel(old, next);
-    useEditor.getState().commit((x) => renameField(x, old, next), undefined, { undo: () => relabel(next, old), redo: () => relabel(old, next) });
-    setKey(next);
+    const change = (from: string, to: string) => renameWithPreview(qc, from, to);
+    const renamed = await change(old, next);
+    if (!renamed) return setKey(old);
+    useEditor.getState().commit(() => renamed, undefined, {
+      undo: async () => !!await change(next, old),
+      redo: async () => !!await change(old, next),
+    });
   };
 
   const remove = async () => {

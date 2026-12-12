@@ -6,6 +6,7 @@ import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { setWho, useWho } from "../history/who";
 import { IdentityNote } from "../auth/me-client";
+import { StationMetrics } from "../station/metrics";
 
 export function YouSection() {
   const who = useWho();
@@ -32,6 +33,7 @@ export function YouSection() {
         </Button>
         <span className="text-xs text-muted-foreground">Stored in this browser only. Shown in History as who printed.</span>
       </form>
+      <StationMetrics />
     </>
   );
 }

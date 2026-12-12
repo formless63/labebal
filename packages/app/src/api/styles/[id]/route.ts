@@ -1,5 +1,5 @@
 import type { Ctx } from "../../http";
-import { deleteStyle, upsertStyle } from "../../../server/parts";
+import { writeDocument } from "../../../server/document-write";
 import { parseBody, textStyleSchema } from "../../../server/validate";
 import { requireRole } from "../../../server/identity";
 
@@ -11,7 +11,7 @@ export async function PUT(req: Request, ctx: Ctx<"/styles/[id]">) {
   const body = await parseBody(req, textStyleSchema);
   if (!body.ok) return body.res;
   if (body.data.id !== id) return Response.json({ error: "id mismatch" }, { status: 400 });
-  return Response.json(await upsertStyle(body.data));
+  return writeDocument(req, "styles", id, body.data);
 }
 
 /** Texts using a deleted style keep their own (copied) values. */
@@ -19,6 +19,5 @@ export async function DELETE(req: Request, ctx: Ctx<"/styles/[id]">) {
   const denied = requireRole(req, "editor");
   if (denied) return denied;
   const { id } = await ctx.params;
-  await deleteStyle(id);
-  return new Response(null, { status: 204 });
+  return writeDocument(req, "styles", id);
 }

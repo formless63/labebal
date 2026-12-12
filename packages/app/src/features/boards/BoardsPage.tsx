@@ -5,7 +5,7 @@
  * to the connected printer that takes its size; taps while a printer is busy
  * wait their turn. Routes: /boards and /boards/<id> (bookmarkable on a packing station).
  */
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { IconArrowDown, IconArrowLeft, IconArrowUp, IconCheck, IconFolder, IconLayoutDashboard, IconLetterCase, IconLoader2, IconPencil, IconPlus, IconTrash, IconX } from "@tabler/icons-react";
 import { toast } from "sonner";
 import { allSizes, findPrinter, sizeById, type Label, type LabelSize, type Library } from "@labebal/core";
@@ -16,6 +16,12 @@ import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "../../components/ui/select";
 import { confirmDialog } from "../../components/dialogs";
+import { useLocal, writeLocal } from "../station/local";
+import { hardwareIssue, useOfflineIssue, useReadiness } from "../station/readiness";
+import { useOnline } from "../pwa/PwaSetup";
+import { useLabelStore } from "../labels/store";
+import { SizePicker } from "../labels/SizePicker";
+import { StoppedRuns } from "../printers/RunControls";
 import { useCan } from "../auth/me-client";
 import { isInverted, templateOf, usePrintContext } from "../labels/context";
 import { LabelPreview } from "../labels/LabelPreview";
@@ -23,7 +29,7 @@ import { PrintStoppedError, printLabels, type PrintContext } from "../labels/pri
 import { usePrinterTargets, type PrinterTarget } from "../printers/targets";
 import { buildTree, inFolder, type TreeFolder } from "../library/folders";
 import { newBoardId, useBoardActions, useBoards, type Board, type BoardTile } from "./api";
-import { pickTarget, printerNeeded, printerTakes, previewPrinterFor } from "./route-tile";
+import { pickTarget, printerNeeded, previewPrinterFor } from "./route-tile";
 
 /* ------------------------------------------------------------ print queue */
 
@@ -63,6 +69,14 @@ export function BoardsPage() {
   const editing = canEdit && params.has("edit");
   const href = (id: string, edit = false) => `/boards/${encodeURIComponent(id)}${edit ? "?edit" : ""}`;
 
+  const remembered = useLocal("board");
+  useEffect(() => {
+    if (board && !editing) writeLocal("board", board.id);
+    else if (!openId && !params.has("all") && remembered && boards?.some((b) => b.id === remembered)) {
+      router.replace(href(remembered));
+    }
+  }, [board, boards, editing, openId, params, remembered, router]);
+
   let body: React.ReactNode;
   if (isLoading || (!lib && !error)) body = <p className="text-muted-foreground">Loading…</p>;
   else if (!lib) body = <p className="text-destructive">Could not load labels: {String(error)}</p>;
@@ -73,7 +87,7 @@ export function BoardsPage() {
         <BoardEditor key={board.id} lib={lib} board={board} onDone={() => router.replace(href(board.id))} onDeleted={() => router.replace("/boards")} />
       </div>
     ) : (
-      <BoardView lib={lib} board={board} onBack={() => router.push("/boards")} onEdit={canEdit ? () => router.push(href(board.id, true)) : undefined} />
+      <BoardView key={board.id} lib={lib} board={board} onBack={() => router.push("/boards?all")} onEdit={canEdit ? () => router.push(href(board.id, true)) : undefined} />
     );
   else {
     const add = async () => {
@@ -134,6 +148,10 @@ export function BoardsPage() {
 function BoardView({ lib, board, onBack, onEdit }: { lib: Library; board: Board; onBack: () => void; onEdit?: () => void }) {
   const targets = usePrinterTargets();
   const canPrint = useCan("printer");
+  const online = useOnline();
+  const queueReady = useLabelStore((s) => s.queueReady);
+  const status = useReadiness(lib, []);
+  const models = targets.map((t) => ({ model: t.snapshot.model, sizeId: t.ctx.size.id, primary: t.primary }));
   const [state, setState] = useState<Record<number, TileState>>({});
   const set = (i: number, s: TileState | null) =>
     setState((m) => {
@@ -144,10 +162,7 @@ function BoardView({ lib, board, onBack, onEdit }: { lib: Library; board: Board;
     });
 
   const print = (i: number, tile: BoardTile, label: Label, size: LabelSize) => {
-    const at = pickTarget(
-      size.id,
-      targets.map((t) => ({ model: t.snapshot.model, sizeId: t.ctx.size.id, primary: t.primary })),
-    );
+    const at = pickTarget(size.id, models);
     if (at < 0) {
       toast.error(`${label.name} is ${size.name}: connect ${printerNeeded(size)} first.`);
       return;
@@ -199,20 +214,27 @@ function BoardView({ lib, board, onBack, onEdit }: { lib: Library; board: Board;
           </Button>
         )}
       </div>
-      {!canPrint && <p className="text-sm text-muted-foreground">Your role can&apos;t print. Ask an admin for the printer role.</p>}
-      {!targets.length && <p className="text-sm text-muted-foreground">Connect a printer (top right), then tap a label to print it.</p>}
+      <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+        <span role="status">{status.message}</span>
+        {canPrint && <SizePicker />}
+      </div>
+      <StoppedRuns lib={lib} />
       {!board.tiles.length && <p className="rounded-xl border border-dashed p-4 text-center text-muted-foreground">No labels on this board yet.{onEdit ? " Press Edit to add some." : ""}</p>}
       <ul className="grid gap-2" style={{ gridTemplateColumns: `repeat(auto-fill, minmax(min(${px}px, 45%), 1fr))` }}>
         {board.tiles.map((tile, i) => {
           const label = lib.labels.find((l) => l.id === tile.labelId);
           const size = sizeById(tile.sizeId);
-          const ready = !!size && targets.some((t) => printerTakes(t.snapshot.model, tile.sizeId));
+          const target = targets[pickTarget(tile.sizeId, models)];
+          const issue = !label ? "Label deleted" : !size ? "Size unavailable" : !target ? `Connect ${printerNeeded(size)}`
+            : target.ctx.size.id !== size.id ? `Load and select ${size.name}`
+            : hardwareIssue(target.snapshot, target.ctx, online);
+          const ready = !!label && !!size && !issue && canPrint && queueReady;
           const s = state[i];
           return (
             <li key={`${tile.labelId}-${i}`}>
-              <button
+              <TileButton lib={lib} label={label} ctx={target?.ctx} issue={issue}
                 type="button"
-                disabled={!label || !size || !canPrint}
+                disabled={!ready || s === "queued" || s === "printing"}
                 onClick={() => label && size && print(i, tile, label, size)}
                 aria-label={`Print ${label?.name ?? "label"}${tile.qty > 1 ? ` ×${tile.qty}` : ""}`}
                 className={cn(
@@ -222,7 +244,7 @@ function BoardView({ lib, board, onBack, onEdit }: { lib: Library; board: Board;
                   (s === "printing" || s === "queued") && "border-primary ring-2 ring-primary",
                   !ready && "border-dashed",
                 )}
-                title={`${label?.name ?? "Label deleted"} · ${size?.name ?? "unknown size"}${!ready && size ? ` · connect ${printerNeeded(size)}` : ""}`}
+                title={`${label?.name ?? "Label deleted"} · ${size?.name ?? "unknown size"} · ${issue ?? target?.name ?? ""}`}
               >
                 <TilePreview lib={lib} label={label} size={size} box={{ w: px - 18, h: Math.round(px * 0.55) }} />
                 {names && <span className="w-full truncate text-center text-[11px] leading-tight text-muted-foreground">{label?.name ?? "Label deleted"}</span>}
@@ -233,13 +255,25 @@ function BoardView({ lib, board, onBack, onEdit }: { lib: Library; board: Board;
                     {s === "queued" ? "Waiting" : s === "printing" ? "Printing" : s === "done" ? "Printed" : "Failed"}
                   </span>
                 )}
-              </button>
+              </TileButton>
             </li>
           );
         })}
       </ul>
     </div>
   );
+}
+
+function TileButton({ lib, label, ctx, issue, children, disabled, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement> & {
+  lib: Library; label?: Label; ctx?: PrintContext; issue: string | null;
+}) {
+  const fallback = usePrintContext();
+  const offline = useOfflineIssue(lib, label ? [label] : [], ctx ?? fallback);
+  const message = offline || issue;
+  return <button {...props} disabled={disabled || !!message}>
+    {children}
+    {message && <span className="text-xs text-muted-foreground">{message}</span>}
+  </button>;
 }
 
 type TileSize = "s" | "m" | "l";
@@ -275,12 +309,14 @@ function useShowNames(): [boolean, (v: boolean) => void] {
 }
 
 function TilePreview({ lib, label, size, box }: { lib: Library; label?: Label; size?: LabelSize; box: { w: number; h: number } }) {
-  const ctx = usePrintContext();
+  const fallback = usePrintContext();
   const targets = usePrinterTargets();
   const template = templateOf(lib, label);
   const holder = <div style={{ height: box.h }} />;
   if (!label || !template || !size) return holder;
-  const printer = targets.find((t) => printerTakes(t.snapshot.model, size.id))?.ctx.printer ?? previewPrinterFor(size.id);
+  const target = targets[pickTarget(size.id, targets.map((t) => ({ model: t.snapshot.model, sizeId: t.ctx.size.id, primary: t.primary })))];
+  const ctx = target?.ctx ?? fallback;
+  const printer = target?.ctx.printer ?? previewPrinterFor(size.id);
   if (!printer) return holder;
   return (
     <div className="flex w-full items-center justify-center" style={{ height: box.h }}>

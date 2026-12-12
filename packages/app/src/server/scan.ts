@@ -5,7 +5,8 @@
  * case-insensitive, trimmed). Falls back to "contains" when nothing is exact.
  */
 import { eq, ilike, inArray, or, sql } from "drizzle-orm";
-import { labelIdForRow } from "@labebal/core";
+import { labelIdForRow, legacyLabelIdForRow, rowIdentity } from "@labebal/core";
+import { labelCandidates, sameOrigin } from "./label-origin";
 import { getDb } from "../db";
 import { datasetRows, datasets, labels, templates } from "../db/schema";
 
@@ -74,15 +75,29 @@ export async function scanLookup(raw: string, limit = 20): Promise<{ q: string; 
 
   const rowHits = [...exactRows.map((r) => ({ ...r, match: "exact" as const })), ...fuzzyRows.map((r) => ({ ...r, match: "contains" as const }))];
   const dsIds = [...new Set(rowHits.map((r) => r.datasetId))];
-  const dss = dsIds.length ? await db.select().from(datasets).where(inArray(datasets.id, dsIds)) : [];
+  const dss = dsIds.length ? await db.select({ id: datasets.id, name: datasets.name, columns: datasets.columns, link: datasets.link }).from(datasets).where(inArray(datasets.id, dsIds)) : [];
   const dsMap = new Map(dss.map((d) => [d.id, d]));
   const rowLabelIds = new Map<string, string>();
-  for (const r of rowHits) {
+  const candidates = rowHits.flatMap((r) => {
     const d = dsMap.get(r.datasetId);
-    if (d?.link) rowLabelIds.set(`${r.datasetId}/${r.id}`, labelIdForRow(d.link, { id: r.id, values: r.cells }));
+    if (!d?.link) return [];
+    const row = { id: r.id, values: r.cells };
+    return [{
+      datasetId: d.id, rowId: r.id, origin: rowIdentity(d.link, row, d.id),
+      id: labelIdForRow(d.link, row, d.id), old: legacyLabelIdForRow(d.link, row),
+    }];
+  });
+  const saved = await labelCandidates(db, candidates.flatMap((c) => [c.id, c.old]), false);
+  const existing = new Set<string>();
+  for (const c of candidates) {
+    const current = saved.get(c.id);
+    const legacy = saved.get(c.old);
+    if (current && !sameOrigin(current.origin, c.origin)) continue;
+    const useLegacy = !current && legacy && (sameOrigin(legacy.origin, c.origin) || (!legacy.origin && legacy.tags.includes(`dataset:${c.datasetId}`) && legacy.name === c.origin.key));
+    const labelId = useLegacy ? c.old : c.id;
+    rowLabelIds.set(`${c.datasetId}/${c.rowId}`, labelId);
+    if (current || useLegacy) existing.add(labelId);
   }
-  const wantedIds = [...new Set(rowLabelIds.values())];
-  const existing = new Set(wantedIds.length ? (await db.select({ id: labels.id }).from(labels).where(inArray(labels.id, wantedIds))).map((l) => l.id) : []);
 
   const labelRows = [...exactLabels, ...fuzzyLabels];
   const tids = [...new Set(labelRows.map((l) => l.templateId))];

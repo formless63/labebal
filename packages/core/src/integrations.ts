@@ -126,7 +126,7 @@ export function flattenObject(v: unknown, prefix = "", out: Record<string, strin
  * `fields` maps column names to paths inside each row (default: every field,
  * flattened). Returns records keyed by column name, ready for `addRows`.
  */
-export function jsonToRecords(data: unknown, opts: { rowsPath?: string; fields?: SourceField[] } = {}): Record<string, string>[] {
+export function jsonToRecords(data: unknown, opts: { rowsPath?: string; fields?: SourceField[]; strict?: boolean } = {}): Record<string, string>[] {
   let rows: unknown[];
   if (opts.rowsPath?.trim()) {
     const sel = selectPath(data, opts.rowsPath);
@@ -138,11 +138,19 @@ export function jsonToRecords(data: unknown, opts: { rowsPath?: string; fields?:
   } else rows = [];
   const fields = (opts.fields ?? []).filter((f) => f.column.trim() && f.path.trim());
   const parsed = fields.map((f) => ({ column: f.column.trim(), segs: parsePath(f.path) }));
+  if (opts.strict) {
+    if (rows.some((r) => r == null)) throw new Error("Incomplete JSON feed. A record is missing.");
+    if (new Set(parsed.map((f) => f.column)).size !== parsed.length) throw new Error("Duplicate column names.");
+  }
   return rows
     .filter((r) => r !== null && r !== undefined)
     .map((r) => {
       if (!parsed.length) return typeof r === "object" ? flattenObject(r) : { value: cellText(r) };
-      return Object.fromEntries(parsed.map((f) => [f.column, cellText(f.segs.length ? (selectPath(r, f.segs)[0] ?? "") : r)]));
+      return Object.fromEntries(parsed.map((f) => {
+        const value = f.segs.length ? selectPath(r, f.segs)[0] : r;
+        if (opts.strict && value === undefined) throw new Error(`Missing value for mapped column "${f.column}".`);
+        return [f.column, cellText(value)];
+      }));
     });
 }
 

@@ -7,7 +7,6 @@ import { and, desc, eq, gte, ilike, isNotNull, isNull, lt, or, sql, type SQL } f
 import { getDb } from "../db";
 import { printHistory, type HistoryItem } from "../db/schema";
 import type { ReservedRange } from "@labebal/core";
-import { currentVersions } from "./versions";
 
 export interface HistoryEntry {
   id: string;
@@ -44,23 +43,22 @@ const toEntry = (r: typeof printHistory.$inferSelect): HistoryEntry => ({ ...r, 
 const MAX_THUMBS = 60;
 const MAX_THUMB_CHARS = 200_000;
 
-export async function recordPrint(e: NewHistoryEntry): Promise<HistoryEntry> {
+export async function recordPrint(e: NewHistoryEntry, id: string, printedAt?: Date): Promise<HistoryEntry | null> {
   const db = await getDb();
-  // Stamp the template version each label printed with (and freeze that version).
-  const versions = await currentVersions(e.items.map((i) => i.templateId));
+  // The client captured the revision at preparation. Receipt may be days later.
   const items = e.items.map((i, n) => {
     const { thumb, ...rest } = i;
     return {
       ...rest,
-      ...(versions.has(i.templateId) ? { templateVersion: versions.get(i.templateId) } : {}),
       ...(thumb && n < MAX_THUMBS && thumb.length <= MAX_THUMB_CHARS && thumb.startsWith("data:image/png;base64,") ? { thumb } : {}),
     };
   });
   const [r] = await db
     .insert(printHistory)
-    .values({ ...e, items, id: `h-${crypto.randomUUID()}`, totalQty: e.items.reduce((a, i) => a + i.qty, 0) })
+    .values({ ...e, items, id, printedAt, totalQty: e.items.reduce((a, i) => a + i.qty, 0) })
+    .onConflictDoNothing({ target: printHistory.id })
     .returning();
-  return toEntry(r);
+  return r ? toEntry(r) : null;
 }
 
 export interface HistoryQuery {
@@ -76,6 +74,7 @@ export interface HistoryQuery {
   to?: string;
   /** Entries printed before this ISO timestamp (paging). */
   before?: string;
+  beforeId?: string;
   /** "exclude" hides voided entries, "only" shows only them (default: all). */
   voided?: "exclude" | "only";
   /** A label id that must be among the items. */
@@ -95,7 +94,11 @@ export async function listHistory(q: HistoryQuery = {}): Promise<HistoryEntry[]>
   if (q.who) where.push(q.who === "-" ? eq(printHistory.who, "") : sql`lower(${printHistory.who}) = lower(${q.who})`);
   if (q.from) where.push(gte(printHistory.printedAt, new Date(q.from)));
   if (q.to) where.push(lt(printHistory.printedAt, new Date(q.to)));
-  if (q.before) where.push(lt(printHistory.printedAt, new Date(q.before)));
+  if (q.before) {
+    const time = new Date(q.before);
+    const earlier = lt(printHistory.printedAt, time);
+    where.push(q.beforeId ? or(earlier, and(eq(printHistory.printedAt, time), lt(printHistory.id, q.beforeId)))! : earlier);
+  }
   if (q.voided === "exclude") where.push(isNull(printHistory.voidedAt));
   if (q.voided === "only") where.push(isNotNull(printHistory.voidedAt));
   if (q.labelId) where.push(sql`${printHistory.items} @> ${JSON.stringify([{ labelId: q.labelId }])}::jsonb`);
@@ -103,9 +106,10 @@ export async function listHistory(q: HistoryQuery = {}): Promise<HistoryEntry[]>
     .select()
     .from(printHistory)
     .where(where.length ? and(...where) : undefined)
-    .orderBy(desc(printHistory.printedAt))
+    .orderBy(desc(printHistory.printedAt), desc(printHistory.id))
     .limit(Math.min(Math.max(q.limit ?? 100, 1), 500));
-  return rs.map(toEntry);
+  // Lists need only thumbnails. Fetch full-resolution pages on demand.
+  return rs.map((r) => ({ ...toEntry(r), items: r.items.map(({ dots: _dots, ...summary }) => summary) }));
 }
 
 export async function getHistory(id: string): Promise<HistoryEntry | null> {

@@ -1,5 +1,5 @@
 import type { Ctx } from "../../http";
-import { deleteLabels, upsertLabel } from "../../../server/library";
+import { writeDocument } from "../../../server/document-write";
 import { getLabelPage, publicUrlFromEnv } from "../../../server/label-page";
 import { labelSchema, parseBody } from "../../../server/validate";
 import { requireRole } from "../../../server/identity";
@@ -28,13 +28,12 @@ export async function PUT(req: Request, ctx: Ctx<"/labels/[id]">) {
   const body = await parseBody(req, labelSchema);
   if (!body.ok) return body.res;
   if (body.data.id !== id) return Response.json({ error: "id mismatch" }, { status: 400 });
-  return Response.json(await upsertLabel(body.data));
+  return writeDocument(req, "labels", id, body.data);
 }
 
 export async function DELETE(req: Request, ctx: Ctx<"/labels/[id]">) {
   const denied = requireRole(req, "editor");
   if (denied) return denied;
   const { id } = await ctx.params;
-  await deleteLabels([id]);
-  return new Response(null, { status: 204 });
+  return writeDocument(req, "labels", id);
 }

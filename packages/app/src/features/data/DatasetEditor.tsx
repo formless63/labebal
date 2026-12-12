@@ -1,5 +1,6 @@
 "use client";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "../../lib/router";
 import { useRouter } from "../../lib/router";
 import { IconDownload, IconListCheck, IconPrinter, IconTrash } from "@tabler/icons-react";
@@ -10,7 +11,7 @@ import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../../components/ui/tabs";
 import { useLabelStore } from "../labels/store";
-import { emptySelection, fetchFullDataset, selectionBody, selectionSize, send, useDatasetActions, type DatasetMeta, type RowQuery, type Selection } from "./api";
+import { datasetWriter, invalidateRows, json, rowsKey, emptySelection, fetchFullDataset, selectionBody, selectionSize, send, useDatasetActions, type DatasetMeta, type RowQuery, type Selection } from "./api";
 import { DataGrid } from "./DataGrid";
 import { ImportRowsDialog } from "./ImportRowsDialog";
 import { LinkPanel } from "./LinkPanel";
@@ -18,8 +19,6 @@ import { PreviewPanel } from "./PreviewPanel";
 import { RulesPanel } from "./RulesPanel";
 import { SourcePanel } from "./SourcePanel";
 import { apiRoot } from "../../lib/base";
-
-const SAVE_DELAY = 700;
 
 type MetaPatch = { name?: string; columns?: DataColumn[]; link?: DatasetLink | null };
 
@@ -29,55 +28,53 @@ type MetaPatch = { name?: string; columns?: DataColumn[]; link?: DatasetLink | n
  * Mount with `key={id}`.
  */
 export function DatasetEditor({ initial, lib, onDeleted, initialQuery }: { initial: DatasetMeta; lib: Library; onDeleted: () => void; initialQuery?: RowQuery }) {
-  const [draftMeta, setDraft] = useState(initial);
+  const qc = useQueryClient();
+  const writer = useMemo(() => datasetWriter(qc, initial.id), [qc, initial.id]);
+  const { saver, flush } = writer;
+  const [, redraw] = useReducer((n) => n + 1, 0);
+  const restored = writer.patch;
+  const [draftMeta, setDraft] = useState<DatasetMeta>(() => ({ ...initial, ...restored, link: restored.link === null ? undefined : restored.link ?? initial.link }));
   // Row count follows the server (it changes with adds / deletes / imports).
   const draft = useMemo(() => ({ ...draftMeta, rowCount: initial.rowCount }), [draftMeta, initial.rowCount]);
   const [selection, setSelection] = useState<Selection>(emptySelection);
   const [query, setQuery] = useState<RowQuery>(initialQuery ?? {});
   const [matching, setMatching] = useState(initial.rowCount);
-  const [tab, setTab] = useState(initial.link && !initialQuery?.q ? "preview" : "rows");
-  const [dirty, setDirty] = useState(false);
-  const { patch, remove, applyLabels } = useDatasetActions();
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const pending = useRef<MetaPatch>({});
-  const enqueue = useLabelStore((s) => s.enqueue);
+  const [tab, setTab] = useState(initial.link && !initialQuery?.q && !writer.dirty() ? "preview" : "rows");
+  const { remove, applyLabels } = useDatasetActions();
+  const enqueueMany = useLabelStore((s) => s.enqueueMany);
   const router = useRouter();
-
-  const persist = async () => {
-    clearTimeout(timer.current);
-    timer.current = undefined;
-    const p = pending.current;
-    pending.current = {};
-    if (!Object.keys(p).length) return;
-    try {
-      await patch.mutateAsync({ id: draft.id, ...p });
-      setDirty(false);
-    } catch (e) {
-      pending.current = { ...p, ...pending.current };
-      toast.error(`Could not save: ${(e as Error).message}`);
-      throw e;
-    }
-  };
+  const submitting = useRef(false);
+  const [busy, setBusy] = useState(false);
 
   const change = (p: MetaPatch, save = true) => {
     setDraft((d) => ({ ...d, ...(p.name !== undefined ? { name: p.name } : {}), ...(p.columns ? { columns: p.columns } : {}), ...(p.link !== undefined ? { link: p.link ?? undefined } : {}) }));
-    if (!save) return;
-    pending.current = { ...pending.current, ...p };
-    setDirty(true);
-    clearTimeout(timer.current);
-    timer.current = setTimeout(() => void persist().catch(() => {}), SAVE_DELAY);
+    if (save) writer.change(p);
   };
 
-  // Save pending edits when leaving the page / switching datasets.
-  useEffect(
-    () => () => {
-      if (timer.current && Object.keys(pending.current).length) {
-        clearTimeout(timer.current);
-        void send(`${apiRoot()}/datasets/${encodeURIComponent(initial.id)}`, "PATCH", pending.current, { keepalive: true });
+  useEffect(() => {
+    const unsubscribe = writer.subscribe(redraw);
+    function warn(e: BeforeUnloadEvent) {
+      if (writer.dirty()) e.preventDefault();
+    }
+    window.addEventListener("beforeunload", warn);
+    return () => {
+      unsubscribe();
+      window.removeEventListener("beforeunload", warn);
+      if (!writer.error) void writer.flush().catch((e: Error) => toast.error(`Could not save: ${e.message}`));
+    };
+  }, [writer]);
+
+  async function switchTab(value: string) {
+    try {
+      await flush();
+      if (value === "preview") {
+        await qc.cancelQueries({ queryKey: rowsKey(draft.id) });
+        qc.removeQueries({ queryKey: [...rowsKey(draft.id), "preview"] });
+        qc.removeQueries({ queryKey: [...rowsKey(draft.id), "status"] });
       }
-    },
-    [initial.id],
-  );
+      setTab(value);
+    } catch { /* The failed save stays visible with Retry. */ }
+  }
 
   const onQueryChange = useCallback((q: RowQuery) => {
     setQuery(q);
@@ -93,30 +90,44 @@ export function DatasetEditor({ initial, lib, onDeleted, initialQuery }: { initi
         ? `${count} matching "${selection.filter.q}"`
         : `${count} selected`;
 
-  async function createLabels() {
+  async function createLabels(changedOnly = false, queue = false) {
+    if (submitting.current) return;
+    submitting.current = true;
+    setBusy(true);
     try {
-      if (timer.current) await persist();
-      const r = await applyLabels.mutateAsync({ id: draft.id, ...selectionBody(selection) });
-      toast.success(`${r.created} label${r.created === 1 ? "" : "s"} created, ${r.updated} updated`, {
-        description: r.skipped.length ? `${r.skipped.length} skipped: ${r.skipped[0].reason}` : undefined,
-      });
-      return r;
+      await flush();
+      const body = { id: draft.id, ...selectionBody(selection), queue, changedOnly };
+      let r = await applyLabels.mutateAsync(body);
+      if (r.overwrite && await confirmDialog({
+        title: `Replace ${r.skipped.length} edited or legacy labels?`,
+        description: `Check Preview first. Source values will replace independent edits. ${r.skipped.slice(0, 3).map((v) => v.reason).join(" ")}`,
+        confirmLabel: "Replace from data", destructive: true,
+      })) {
+        await flush();
+        r = await applyLabels.mutateAsync({ ...body, overwrite: r.overwrite });
+      }
+      if (r.skipped.length) {
+        toast.error(`No labels changed. ${r.skipped[0].reason}`);
+        return;
+      }
+      if (queue && r.labelIds.length) {
+        if (!r.queued || r.queued.length !== r.labelIds.length) throw new Error("Queue snapshots unavailable. Refresh before retrying.");
+        await enqueueMany(r.queued);
+        toast.success(`Added ${r.labelIds.length} label${r.labelIds.length === 1 ? "" : "s"} to the print queue`, {
+          action: { label: "Go to Print", onClick: () => router.push("/") },
+        });
+      } else toast.success(`${r.created} created, ${r.updated} updated`);
     } catch (e) {
       toast.error((e as Error).message);
+    } finally {
+      submitting.current = false;
+      setBusy(false);
     }
-  }
-
-  async function addToQueue() {
-    const r = await createLabels();
-    if (!r) return;
-    for (const id of r.labelIds) enqueue(id, 1);
-    toast.success(`Added ${r.labelIds.length} label${r.labelIds.length === 1 ? "" : "s"} to the print queue`, {
-      action: { label: "Go to Print", onClick: () => router.push("/") },
-    });
   }
 
   async function exportCsv() {
     try {
+      await flush();
       const full = await fetchFullDataset(draft.id);
       const url = URL.createObjectURL(new Blob([toCsv(full)], { type: "text/csv" }));
       const a = Object.assign(document.createElement("a"), { href: url, download: `${draft.name}.csv` });
@@ -135,11 +146,23 @@ export function DatasetEditor({ initial, lib, onDeleted, initialQuery }: { initi
       destructive: true,
     });
     if (!ok) return;
-    clearTimeout(timer.current);
-    timer.current = undefined;
-    pending.current = {};
+    try { await flush(); } catch { return; }
     await remove.mutateAsync(draft.id);
     onDeleted();
+  }
+
+  async function undo() {
+    if (!await confirmDialog({ title: "Undo the last import or sync?", description: "Restore the previous columns and rows. Saved labels stay in the library. Check Preview before updating them.", confirmLabel: "Undo" })) return;
+    try {
+      await flush();
+      const restored = await send(`${apiRoot()}/datasets/${encodeURIComponent(draft.id)}/rows`, "POST", { undo: initial.updatedAt }).then((r) => json<DatasetMeta>(r));
+      setDraft(restored);
+      setSelection(emptySelection());
+      invalidateRows(qc, draft.id);
+      toast.success("Previous rows restored");
+    } catch (e) {
+      toast.error((e as Error).message);
+    }
   }
 
   const onTotal = useCallback((n: number) => setMatching(n), []);
@@ -149,9 +172,12 @@ export function DatasetEditor({ initial, lib, onDeleted, initialQuery }: { initi
     <div className="min-w-0 space-y-4">
       <div className="flex flex-wrap items-center gap-2">
         <Input className="h-9 max-w-sm text-base font-medium" value={draft.name} onChange={(e) => change({ name: e.target.value })} aria-label="Data name" />
-        <span className="text-xs text-muted-foreground">{patch.isPending ? "Saving…" : dirty ? "Unsaved changes" : "All changes saved"}</span>
+        <span className="text-xs text-muted-foreground">{writer.saving ? "Saving…" : writer.error ? `Save failed · ${writer.error.message}` : writer.dirty() ? "Unsaved changes" : "All changes saved"}</span>
+        {writer.error && <Button size="sm" onClick={() => void flush().catch(() => {})}>Retry save</Button>}
+        {initial.canUndo && <Button variant="outline" onClick={undo}>Undo import / sync</Button>}
         <div className="ml-auto flex flex-wrap gap-2">
           <ImportRowsDialog
+            flush={flush}
             dataset={draft}
             onColumnsAdded={addColumns}
           />
@@ -167,13 +193,16 @@ export function DatasetEditor({ initial, lib, onDeleted, initialQuery }: { initi
       {draft.link && (
         <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-muted/30 p-3">
           <span className="text-sm">
-            Rows: <strong>{scope}</strong>
+            Rows: <strong>{scope}</strong> · limit 50,000
           </span>
-          <Button size="sm" disabled={applyLabels.isPending || !draft.rowCount || (selection.mode === "filter" && !count)} onClick={() => void createLabels()}>
+          <Button size="sm" disabled={busy || !draft.rowCount || (selection.mode === "filter" && !count)} onClick={() => void createLabels()}>
             <IconListCheck /> Create / update labels
           </Button>
-          <Button size="sm" variant="outline" disabled={applyLabels.isPending || !draft.rowCount || (selection.mode === "filter" && !count)} onClick={addToQueue}>
+          <Button size="sm" variant="outline" disabled={busy || !draft.rowCount || (selection.mode === "filter" && !count)} onClick={() => void createLabels(false, true)}>
             <IconPrinter /> Add {selection.mode === "ids" && !selection.ids.size ? "all" : "selected"} to print queue
+          </Button>
+          <Button size="sm" variant="outline" disabled={busy || !draft.rowCount} onClick={() => void createLabels(true, true)}>
+            Queue new &amp; changed
           </Button>
           {(selection.mode === "filter" || selection.ids.size > 0) && (
             <Button size="sm" variant="ghost" onClick={() => setSelection(emptySelection())}>
@@ -189,13 +218,13 @@ export function DatasetEditor({ initial, lib, onDeleted, initialQuery }: { initi
       {!draft.link && (
         <div className="flex flex-wrap items-center gap-3 rounded-lg border border-dashed p-3 text-sm">
           <span>Next step: choose which label design these rows print with.</span>
-          <Button size="sm" onClick={() => setTab("link")}>
+          <Button size="sm" onClick={() => void switchTab("link")}>
             Choose label design
           </Button>
         </div>
       )}
 
-      <Tabs value={tab} onValueChange={setTab}>
+      <Tabs value={tab} onValueChange={(v) => void switchTab(v)}>
         <TabsList>
           <TabsTrigger value="rows">Table</TabsTrigger>
           <TabsTrigger value="link">Label design</TabsTrigger>
@@ -205,6 +234,8 @@ export function DatasetEditor({ initial, lib, onDeleted, initialQuery }: { initi
         </TabsList>
         <TabsContent value="rows" className="space-y-2 pt-3" forceMount hidden={tab !== "rows"}>
           <DataGrid
+            saver={saver}
+            flush={flush}
             datasetId={draft.id}
             columns={draft.columns}
             keyColumn={draft.link?.keyColumn}
@@ -226,7 +257,7 @@ export function DatasetEditor({ initial, lib, onDeleted, initialQuery }: { initi
           <RulesPanel dataset={draft} lib={lib} onChange={(link) => change({ link })} />
         </TabsContent>
         <TabsContent value="source" className="pt-3">
-          <SourcePanel dataset={draft} onColumnsAdded={addColumns} />
+          <SourcePanel flush={flush} dataset={draft} onColumnsAdded={addColumns} />
         </TabsContent>
         <TabsContent value="preview" className="pt-3">
           <PreviewPanel key={JSON.stringify(query)} dataset={draft} lib={lib} query={query} selection={selection} onSelect={setSelection} />

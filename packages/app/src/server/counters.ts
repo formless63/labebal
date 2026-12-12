@@ -27,6 +27,7 @@ import { counterLog, counters, counterValues } from "../db/schema";
 
 export interface CounterValueInfo {
   key: string;
+  paused: boolean;
   /** Stored next number. */
   next: number;
   /** What the next print would get now (start when a reset is due; watched-value resets are not predicted). */
@@ -68,6 +69,7 @@ export const counterDefSchema = z.object({
 });
 
 export const counterValueSchema = z.object({
+  lastUsed: z.number().int().min(-2_147_483_648).max(2_147_483_646).optional(),
   /** Scope key; omitted = every key of the counter. */
   key: z.string().max(1000).optional(),
   /** New next number; omitted = reset (the next print starts at `start`). */
@@ -120,7 +122,8 @@ export async function listCounters(): Promise<CounterInfo[]> {
         .map((v) => ({
           key: v.scopeKey,
           next: v.next,
-          nextNow: peekCounter(def, { next: v.next, period: v.period, watched: v.watched }, now, v.watched),
+          paused: v.recovery === "paused",
+          nextNow: v.recovery ? v.next : peekCounter(def, { next: v.next, period: v.period, watched: v.watched }, now, v.watched),
           period: v.period,
           watched: v.watched,
           updatedAt: v.updatedAt.toISOString(),
@@ -145,31 +148,47 @@ export async function saveCounter(input: z.infer<typeof counterDefSchema>): Prom
     start: input.start,
     format: input.format ?? "",
   };
-  await db.insert(counters).values(row).onConflictDoUpdate({ target: counters.id, set: { ...row, updatedAt: new Date() } });
+  await db.transaction(async (tx) => {
+    await tx.insert(counters).values(row).onConflictDoUpdate({ target: counters.id, set: { ...row, updatedAt: new Date() } });
+    if ((await tx.select().from(counterValues).where(and(eq(counterValues.counterId, input.id), eq(counterValues.recovery, "paused"))).limit(1)).length)
+      throw new CounterError("Reconcile all restored sequences before editing the counter.");
+  });
   return (await getCounter(input.id))!;
 }
 
 export async function deleteCounter(counterId: string) {
   const db = await getDb();
-  await db.delete(counters).where(eq(counters.id, counterId));
+  await db.transaction(async (tx) => {
+    await tx.select().from(counters).where(eq(counters.id, counterId)).for("update");
+    if ((await tx.select().from(counterValues).where(and(eq(counterValues.counterId, counterId), eq(counterValues.recovery, "paused"))).limit(1)).length)
+      throw new CounterError("Reconcile all restored sequences before deleting the counter.");
+    await tx.delete(counters).where(eq(counters.id, counterId));
+  });
 }
 
 /** Set the next number for a key (or every key), or reset (next = undefined: the next print starts at `start`). */
 export async function setCounterValue(counterId: string, v: z.infer<typeof counterValueSchema>): Promise<CounterInfo | undefined> {
   const db = await getDb();
-  const [def] = await db.select().from(counters).where(eq(counters.id, counterId));
-  if (!def) return undefined;
-  const where = v.key === undefined ? eq(counterValues.counterId, counterId) : and(eq(counterValues.counterId, counterId), eq(counterValues.scopeKey, v.key));
-  if (v.next === undefined) await db.delete(counterValues).where(where);
-  else if (v.key === undefined) await db.update(counterValues).set({ next: v.next, updatedAt: new Date() }).where(where);
-  else {
-    // Keep the current period so a manual value is not immediately reset.
-    const period = counterPeriod(def.reset, new Date());
-    await db
-      .insert(counterValues)
-      .values({ counterId, scopeKey: v.key, next: v.next, period })
-      .onConflictDoUpdate({ target: [counterValues.counterId, counterValues.scopeKey], set: { next: v.next, period, updatedAt: new Date() } });
-  }
+  const found = await db.transaction(async (tx) => {
+    const [def] = await tx.select().from(counters).where(eq(counters.id, counterId)).for("update");
+    if (!def) return false;
+    const where = v.key === undefined ? eq(counterValues.counterId, counterId) : and(eq(counterValues.counterId, counterId), eq(counterValues.scopeKey, v.key));
+    const [held] = await tx.select().from(counterValues).where(and(where, eq(counterValues.recovery, "paused"))).for("update");
+    if (v.lastUsed !== undefined) {
+      if (!held || v.key === undefined || v.next !== undefined) throw new CounterError("Reconcile one paused scope at a time.");
+      const next = Math.max(held.next, v.lastUsed + 1);
+      await tx.update(counterValues).set({ next, recovery: "resumed", updatedAt: new Date() }).where(where);
+    } else if (held) throw new CounterError("Reconcile the restored sequence before editing or resetting it.");
+    else if (v.next === undefined) await tx.delete(counterValues).where(where);
+    else if (v.key === undefined) await tx.update(counterValues).set({ next: v.next, updatedAt: new Date() }).where(where);
+    else {
+      const period = counterPeriod(def.reset, new Date());
+      await tx.insert(counterValues).values({ counterId, scopeKey: v.key, next: v.next, period })
+        .onConflictDoUpdate({ target: [counterValues.counterId, counterValues.scopeKey], set: { next: v.next, period, updatedAt: new Date() } });
+    }
+    return true;
+  });
+  if (!found) return undefined;
   return getCounter(counterId);
 }
 
@@ -185,6 +204,15 @@ export async function counterHistory(counterId: string, limit = 50): Promise<Cou
 }
 
 export class CounterError extends Error {}
+
+export async function counterResponse(action: () => Promise<Response>): Promise<Response> {
+  try {
+    return await action();
+  } catch (e) {
+    if (e instanceof CounterError) return Response.json({ error: e.message }, { status: 409 });
+    throw e;
+  }
+}
 
 /**
  * Reserve numbers for each item, in order, in one transaction. Unknown counter
@@ -216,11 +244,15 @@ export async function reserveNumbers(items: ReserveRequest[], opts: { source?: s
         .from(counterValues)
         .where(and(eq(counterValues.counterId, def.id), eq(counterValues.scopeKey, key)))
         .for("update");
-      const state: CounterState | undefined = fresh.length ? undefined : { next: row.next, period: row.period, watched: row.watched };
+      if (row.recovery === "paused")
+        throw new CounterError(`Counter "${def.id}" (${key || "global"}) is paused after restore. Reconcile it in Settings → Counters.`);
+      const state: CounterState | undefined = fresh.length ? undefined
+        : row.recovery === "resumed" ? { next: row.next, period: counterPeriod(def.reset, now), watched }
+        : { next: row.next, period: row.period, watched: row.watched };
       const r = reserveCounter(def, state, item.n, now, watched);
       await tx
         .update(counterValues)
-        .set({ next: r.state.next, period: r.state.period, watched: r.state.watched, updatedAt: now })
+        .set({ recovery: null, next: r.state.next, period: r.state.period, watched: r.state.watched, updatedAt: now })
         .where(and(eq(counterValues.counterId, def.id), eq(counterValues.scopeKey, key)));
       await tx.insert(counterLog).values({ id: `cl-${crypto.randomUUID()}`, counterId: def.id, scopeKey: key, first: r.from, last: r.to, source: opts.source ?? "", at: now });
       out.push({ counter: def.id, key, from: r.from, to: r.to, ...(def.format ? { format: def.format } : {}), ...(item.labelId ? { labelId: item.labelId } : {}) });

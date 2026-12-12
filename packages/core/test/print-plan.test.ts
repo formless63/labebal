@@ -23,7 +23,7 @@ describe("expandCopies", () => {
   it("collates uneven quantities and skips zero", () => {
     expect(order([3, 0, 1], "collated")).toEqual(["0.1", "2.1", "0.2", "0.3"]);
     expect(expandCopies([1, 2], "collated").map((e) => e.position)).toEqual([1, 2, 3]);
-    expect(expandCopies([-1, NaN, 2.7]).length).toBe(2);
+    for (const n of [-1, NaN, Infinity, 2.7, 50_001]) expect(() => expandCopies([n])).toThrow();
   });
 });
 
@@ -98,14 +98,21 @@ describe("runChunks", () => {
 
   it("stops at a failure and counts what the printer reported", async () => {
     const r = await runChunks(chunks, async (_c, i, report) => {
+      if (i === 0) report(10);
       if (i === 1) {
         report(3);
         throw new Error("Lid open");
       }
     });
-    expect(r).toEqual({ status: "failed", printed: 13, total: 25, error: "Lid open" });
+    expect(r).toMatchObject({ status: "failed", printed: 13, total: 25, error: "Lid open" });
     // "Continue from label 14" = skip 13.
     expect(countLabels(skipLabels([{ qty: 25 }], r.printed))).toBe(12);
+  });
+
+  it("never infers completion from a clean return after dispatch", async () => {
+    const control = new RunControl();
+    const result = await runChunks(chunks, async () => { control.sentInChunk = 5; }, control);
+    expect(result).toMatchObject({ status: "failed", printed: 0, uncertain: 5, unsent: 20 });
   });
 
   it("cancels between chunks", async () => {
@@ -119,6 +126,7 @@ describe("runChunks", () => {
   it("cancels inside a chunk, keeping the reported count", async () => {
     const control = new RunControl();
     const r = await runChunks(chunks, async (_c, i, report) => {
+      if (i === 0) report(10);
       if (i === 1) {
         report(4);
         control.cancel();
@@ -137,7 +145,8 @@ describe("runChunks", () => {
   it("pauses between chunks until resumed", async () => {
     const control = new RunControl();
     const started: number[] = [];
-    const run = runChunks(chunks, async (_c, i) => {
+    const run = runChunks(chunks, async (c, i, report) => {
+      report(countLabels(c));
       started.push(i);
       if (i === 0) control.pause();
     }, control);

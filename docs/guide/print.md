@@ -2,61 +2,119 @@
 
 ![The print screen](/screens/print-light.png)
 
-The **Print** page has your labels on the left, the selected label in the middle
-and the print queue on the right.
+Choose a label on the left. Set the printer, label size, stock and ribbon in
+the toolbar. Check the physical roll, especially if the printer can't read its
+tag. The dashed line in the preview marks the printable area.
 
-## Choose the size and stock
+Editors can change fields under the preview. Open **Compare sizes** to check
+other rolls. Review warnings about clipped text, barcode size and content
+outside the printable area. Quantity and **Print now** stay at the bottom as
+you scroll. Changing labels resets the starting number.
 
-The bar at the top sets the printer, label size, stock (paper colour and finish)
-and ribbon colour. The preview shows the exact dots the printer gets, in those
-colours. The dashed line marks what the printer can reach.
+## Queue several labels
 
-**All sizes** shows the same label on other sizes the design suits. Click one to
-switch.
+Use **+** to add one label. For a batch, check labels, Shift-click another
+checkbox to select a range, then choose **Queue**. Adjust copies and untick
+lines to hold them for later. Check the source, SKU, lot and target before
+printing. If a design or source changed, review the affected copies.
 
-## Before you print
+Approved Inbox requests keep their own values and quantities. Two lots of
+one SKU stay separate. Lines already printing stay locked while new requests
+arrive. Only completed lines leave the queue automatically. A selected range
+leaves its lines in place, so check History before printing again.
 
-Under the preview, labebal lists anything that would print badly: text that is
-too small or cut off, barcodes too fine to scan, or something outside the
-printable area. Each warning says what to change.
+**Save as run** remembers label IDs and quantities. Each stock run uses
+current library values. Finish approved requests before saving the queue as
+a run. A missing label needs attention before the run can print.
 
-## The queue
+## Check the proof
 
-Press **+** on a label to queue it, set how many copies you want, then **Print**.
-You can pause, resume or cancel a run, and continue from a given label after a
-paper jam. **Save as run** keeps the queue to print again later under **Stock
-runs**.
+A simple label can print immediately. Quick print, boards, stock runs and
+the workspace all ask for required print-time values. For variable output
+or warnings, review the printer, size, answers, first and last copies and
+any affected positions. Counter numbers are already reserved. Canceling
+leaves those numbers unused.
 
-Labels are numbered one by one when they use a counter or a running number.
+For a multi-copy proof, choose **Print copy 1**. Inspect that label and scan
+its barcode or QR code into the check field, or leave the field blank after
+a visual check. After a mismatch, scan a matching code or cancel to pause.
+**Continue from 2** uses the same prepared copies and number range.
 
-## Several printers
+A run accepts up to 50,000 copies. Large runs produce separate History
+entries of up to 5,000 copies each. Check the batch before replaying it.
 
-Connect more than one printer and each queued label goes to the printer whose
-roll fits. Printer settings, print position and darkness are kept per printer in
-**Settings > Printers**.
+## Recover a stopped run
 
-| Printer | Connects by |
+Pause, resume or stop from the print queue. After a jam, timeout or lost
+connection, wait for the printer to stop and inspect the output.
+
+- **Confirmed** counts copies the printer reported complete or you verified.
+- **Uncertain** counts copies sent without a reliable completion signal.
+- **Unsent** counts copies still waiting for handoff.
+
+Reconnect the original printer with the same roll, stock and ribbon. Enter
+the position of the last legible copy in this run, or **0** if none printed.
+Check the next position shown on **Continue**. Choose **Mark complete** if
+all copies printed. Recovery uses the saved output, even if the design has
+changed. Dismissing recovery discards that plan and unlocks its queue lines.
+Check for duplicates before starting over.
+
+On upgrade, an older browser queue may have no operator. On a shared
+installation an administrator can choose **Recover older queue**. Recovered
+lines start unticked. Check them against History before selecting any.
+
+## Connect printers
+
+| Printer | Connection |
 | --- | --- |
-| Niimbot N1 / B18, M2 | Bluetooth or USB |
-| Brother PT-D610BT | Its Bluetooth serial port |
-| Zebra and other ZPL printers | The network, through the labebal server |
+| Niimbot N1 / B18, M2 | Bluetooth or USB, depending on browser support |
+| Brother PT-D610BT | Pair first, then select the Bluetooth serial port |
+| Zebra and other ZPL printers | Network through the labebal server |
 
-If the print sits too high or to one side, print the test pattern in
-**Settings > Printers** and adjust the offset.
+With several printers, check the suggested target on each queue line or
+choose a specific printer. Use **Settings > Printers** to print a test
+pattern and adjust position. This browser remembers your printer selection,
+size, stock, ribbon and darkness. Local devices may still need pairing.
 
-## On a phone
+## On a phone or packing station
 
 ![Quick print on a phone](/screens/quick-light.png){width=320}
 
-**Quick print** is a touch screen for printing on the go. On Android, install
-labebal as an app from the browser menu: it keeps printing labels it has seen
-even when offline.
+Phones open **Quick print** by default. Clear **Open Quick print by default
+on this phone** or select **Print** in the navigation to keep the full
+workspace. Check the box again in Quick print to switch back.
 
-**Boards** go one step further: a saved set of labels, each at its own size. Tap
-one and it prints.
+**Boards** reopens your last board on this browser. Use the back arrow to
+choose a different one. Load and select the size on a tile before tapping
+it. A ready printer can still need answers or a proof for a particular job.
 
-## History
+## Work offline
 
-Every print is recorded with a picture of what came out, who printed it and on
-which printer. Reprint from there, either as it was printed or with the current
-design. Mark misprints as void rather than deleting them.
+Sign in online first. Open Quick print and preview the labels you need
+while connected so the browser can cache their designs and artwork. Keep
+the same tab open. Offline access lasts up to eight hours from the last
+successful identity check, with at most print access. A new tab, changed
+operator, expired session or refused sign-in requires online verification.
+
+Quick print checks cached pictures, icons, fonts and barcode support per
+label. Missing assets, new counter reservations and network printers need
+a connection. Check the preview and physical stock before using a local
+printer offline.
+
+The header shows unsent History records. Reconnect as the same operator
+and use **Retry** if needed. Keep the browser data until the records sync.
+If local storage fails, keep the tab open and verify output before retrying.
+
+## History and station measurements
+
+**Reprint original** uses the recorded dots and order of confirmed copies
+with the original setup. It repeats serial numbers. Older records without
+the final dots cannot reproduce the original. **Print current** uses today's
+library and reserves new numbers. Quick print's **Recent** also uses current
+values. Resolve uncertain copies in the queue before reprinting. Mark a
+misprint **Void** to preserve its record.
+
+**Settings > You** shows your reprint jobs, uncertain jobs, proof conflicts
+and average time from a scan lookup to confirmation of its queued line.
+Timing covers scans queued and completed in the same session. Measurements
+stay in this browser for this operator. They contain no scanned codes.
