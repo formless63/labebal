@@ -8,7 +8,7 @@
  * every host (Next.js keeps its own state in sync with pushState). A host
  * that wants navigation to go through its router passes `navigate`.
  */
-import { createContext, useContext, useMemo, useSyncExternalStore, type AnchorHTMLAttributes, type MouseEvent, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useSyncExternalStore, type AnchorHTMLAttributes, type MouseEvent, type ReactNode } from "react";
 import { appHref, appPathOf } from "./base";
 
 export interface RouterAdapter {
@@ -37,12 +37,85 @@ const EVENT = "labebal:navigate";
 const snapshot = () => `${appPathOf(window.location.pathname) ?? "/"}${window.location.search}`;
 
 function subscribe(onChange: () => void) {
-  window.addEventListener("popstate", onChange);
+  const onPop = (e: PopStateEvent) => {
+    if (!guard?.onPop(e)) onChange();
+  };
+  window.addEventListener("popstate", onPop);
   window.addEventListener(EVENT, onChange);
   return () => {
-    window.removeEventListener("popstate", onChange);
+    window.removeEventListener("popstate", onPop);
     window.removeEventListener(EVENT, onChange);
   };
+}
+
+/* ---- leaving a screen with unsaved work ---------------------------------- */
+
+interface Guard {
+  href: string;
+  ask: () => Promise<boolean>;
+  asking: boolean;
+  /** The screen agreed: let the next navigation through. */
+  leaving: boolean;
+  /** Back / Forward was pressed: true when the screen stays open and asks first. */
+  onPop: (e: PopStateEvent) => boolean;
+}
+
+/** One screen is open at a time, so one guard is enough. */
+let guard: Guard | null = null;
+
+const samePage = (a: string, b: string) => new URL(a, window.location.href).pathname === new URL(b, window.location.href).pathname;
+
+async function askToLeave(g: Guard, go: () => void) {
+  if (g.asking) return;
+  g.asking = true;
+  try {
+    if (!(await g.ask())) return;
+  } finally {
+    g.asking = false;
+  }
+  g.leaving = true;
+  go();
+}
+
+/**
+ * While `active`, leaving this screen (links, `navigate`, browser Back and
+ * Forward) waits for `ask`: true leaves, false stays. Closing or reloading
+ * the tab shows the browser's own warning.
+ */
+export function useLeaveGuard(active: boolean, ask: () => Promise<boolean>) {
+  const latest = useRef(ask);
+  useEffect(() => {
+    latest.current = ask;
+  });
+  useEffect(() => {
+    if (!active) return;
+    const state: unknown = window.history.state;
+    const g: Guard = {
+      href: window.location.href,
+      ask: () => latest.current(),
+      asking: false,
+      leaving: false,
+      // The address has already changed. Put ours back before anything renders, then ask. Called from
+      // `subscribe`, whose listener runs before the host router's (window listeners run in the order
+      // they were added, whatever their capture flag).
+      onPop: (e) => {
+        if (g.leaving || samePage(window.location.href, g.href)) return false;
+        e.stopImmediatePropagation();
+        window.history.pushState(state, "", g.href);
+        void askToLeave(g, () => window.history.back());
+        return true;
+      },
+    };
+    const onUnload = (e: BeforeUnloadEvent) => {
+      if (!g.leaving) e.preventDefault();
+    };
+    guard = g;
+    window.addEventListener("beforeunload", onUnload);
+    return () => {
+      if (guard === g) guard = null;
+      window.removeEventListener("beforeunload", onUnload);
+    };
+  }, [active]);
 }
 
 function parse(s: string): Loc {
@@ -64,16 +137,20 @@ export function RouterProvider({ adapter, initialPath, children }: { adapter?: R
       params: {},
       navigate: (href, opts) => {
         const full = appHref(href);
-        if (/^[a-z]+:/i.test(full)) {
-          window.location.assign(full);
-          return;
-        }
-        if (adapter) adapter.navigate(full, { replace: !!opts?.replace });
-        else if (opts?.replace) window.history.replaceState(window.history.state, "", full);
-        else window.history.pushState(window.history.state, "", full);
-        // Hash-only jumps (/settings#icons) keep the browser's scrolling to the anchor.
-        window.dispatchEvent(new Event(EVENT));
-        if (!full.includes("#")) window.scrollTo?.(0, 0);
+        const go = () => {
+          if (/^[a-z]+:/i.test(full)) {
+            window.location.assign(full);
+            return;
+          }
+          if (adapter) adapter.navigate(full, { replace: !!opts?.replace });
+          else if (opts?.replace) window.history.replaceState(window.history.state, "", full);
+          else window.history.pushState(window.history.state, "", full);
+          // Hash-only jumps (/settings#icons) keep the browser's scrolling to the anchor.
+          window.dispatchEvent(new Event(EVENT));
+          if (!full.includes("#")) window.scrollTo?.(0, 0);
+        };
+        if (guard && !guard.leaving && !samePage(full, guard.href)) void askToLeave(guard, go);
+        else go();
       },
     }),
     [loc, adapter],

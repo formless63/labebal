@@ -14,6 +14,13 @@ import { getScope } from "../auth/session";
 import { canFill, cell, columnFor, fieldKey, fill, invalidEdit, rowId, saveGrid, type GridRow } from "./BulkLabels";
 
 const PAGE = 40;
+
+/** On touch screens, focus the dialog itself rather than the search box, so the keyboard doesn't cover the grid. */
+function focusWithoutKeyboard(e: Event) {
+  if (!window.matchMedia?.("(pointer: coarse)").matches) return;
+  e.preventDefault();
+  (e.currentTarget as HTMLElement | null)?.focus({ preventScroll: true });
+}
 const selectClass = "h-9 min-w-0 max-w-full rounded-md border bg-background px-2 text-sm";
 interface Props {
   lib: Library;
@@ -150,7 +157,7 @@ export function LabelGrid({ lib, checked, onClose }: Props) {
 
   return (
     <Dialog open onOpenChange={(v) => { if (!v) void close(); }}>
-      <DialogContent className="flex h-[94dvh] min-w-0 flex-col gap-2 overflow-y-auto p-3 sm:max-w-[96vw]" showCloseButton={false}>
+      <DialogContent className="flex h-[94dvh] min-w-0 flex-col gap-2 overflow-y-auto p-3 sm:max-w-[96vw]" showCloseButton={false} onOpenAutoFocus={focusWithoutKeyboard}>
         <DialogHeader className="gap-0 text-left">
           <DialogTitle>Label grid</DialogTitle>
           <DialogDescription className="max-sm:hidden">Shift-click to select a range. Paste spreadsheet cells or edit individual values. Copies are independent of linked data.</DialogDescription>

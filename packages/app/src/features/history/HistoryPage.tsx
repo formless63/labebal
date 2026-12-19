@@ -6,7 +6,6 @@ import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-quer
 import { IconBan, IconHistory, IconPlaylistAdd, IconPrinter, IconRestore, IconSearch, IconUser } from "@tabler/icons-react";
 import { toast } from "sonner";
 import type { HistoryEntry } from "../../server/history";
-import type { FrozenCopy } from "../labels/print-jobs";
 import { materialById, ribbonById } from "@labebal/core";
 import { Page } from "../../components/app-shell";
 import { promptDialog } from "../../components/dialogs";
@@ -25,6 +24,7 @@ import { usePrinter } from "../labels/printer";
 import { useLabelStore } from "../labels/store";
 import { useRuns } from "../runs/api";
 import { apiRoot } from "../../lib/base";
+import { snapshotJob, useSnapshot } from "./reprint";
 
 const PAGE = 50;
 
@@ -33,6 +33,7 @@ const SOURCES = [
   { value: "label", label: "Single label" },
   { value: "run:", label: "Stock runs" },
   { value: "dataset:", label: "Data" },
+  { value: "one-off:", label: "One-off labels" },
   { value: "reprint:", label: "Reprints" },
 ];
 
@@ -84,6 +85,7 @@ export function HistoryPage() {
   const sourceName = (s: string) => {
     if (s.startsWith("run:")) return `Run: ${runs?.find((r) => r.id === s.slice(4))?.name ?? "deleted run"}`;
     if (s.startsWith("dataset:")) return "Data";
+    if (s.startsWith("one-off:")) return "One-off label";
     if (s.startsWith("reprint:")) return "Reprint";
     return SOURCES.find((x) => x.value === s)?.label ?? (s || "Unknown");
   };
@@ -229,15 +231,10 @@ function ReprintDialog({ entry, onClose }: { entry: HistoryEntry; onClose: () =>
   const enqueueMany = useLabelStore((s) => s.enqueueMany);
   const router = useRouter();
   const qc = useQueryClient();
-  const snap = useQuery({ queryKey: ["history", "snapshot", entry.id], queryFn: () => fetch(`${apiRoot()}/history/${entry.id}`).then((r) => json<HistoryEntry>(r)), gcTime: 0 });
+  const snap = useSnapshot(entry.id);
   const items = entry.items.filter((i) => i.qty > 0);
   const have = new Map(lib?.labels.map((l) => [l.id, l]));
-  const original = snap.data?.items.filter((i): i is FrozenCopy => i.qty > 0 && !!i.dots) ?? [];
-  const meta = entry.outcome;
-  const complete = typeof meta?.target === "string" && items.length > 0 && original.length === items.length && original.every((i) => i.qty === 1);
-  const compatible = entry.material === ctx.settings.material && entry.ribbon === ctx.settings.ribbon && meta?.model === ctx.printer.model && meta?.dpi === ctx.printer.dpi && entry.sizeId === ctx.size.id &&
-    meta?.width === ctx.size.widthMm && meta?.height === ctx.size.heightMm;
-  const snapshotOk = complete && compatible;
+  const snapshotOk = snap.ok;
   const currentOk = items.length > 0 && items.every((i) => have.has(i.labelId));
 
   async function printNow() {
@@ -246,10 +243,8 @@ function ReprintDialog({ entry, onClose }: { entry: HistoryEntry; onClose: () =>
     try {
       const source = `reprint:${entry.id}`;
       if (mode === "snapshot") {
-        await printLabels(lib, [], { ...ctx, settings: { ...ctx.settings, density: entry.density ?? ctx.settings.density, invertAll: entry.invertAll } }, { source, plan: {
-          jobId: crypto.randomUUID(), target: String(meta?.target), preparedAt: String(meta?.preparedAt ?? entry.printedAt), pages: original,
-          variable: true, issues: [], answers: entry.printValues ?? undefined, counters: entry.counters ?? undefined,
-        } });
+        const job = snapshotJob(snap.entry!, snap.pages, ctx);
+        await printLabels(lib, [], job.ctx, { source, plan: job.plan });
       } else {
         await printLabels(lib, items.map((i) => ({ label: have.get(i.labelId)!, qty: i.qty, requestId: i.requestId, lineId: i.lineId })), ctx, { source });
       }
@@ -294,12 +289,7 @@ function ReprintDialog({ entry, onClose }: { entry: HistoryEntry; onClose: () =>
             <input type="radio" name="mode" checked={mode === "snapshot"} disabled={!snapshotOk} onChange={() => setMode("snapshot")} />
             <span className="text-sm">
               <span className="font-medium">Reprint original</span>
-              <span className="block text-muted-foreground">
-                {snapshotOk ? "Original calibrated dots and copy order. Counters stay unchanged."
-                  : snap.isLoading ? "Loading the original dots…"
-                  : !complete ? "This entry lacks confirmed final dots. Exact reproduction is unavailable."
-                  : "Select the original printer, size, stock and ribbon."}
-              </span>
+              <span className="block text-muted-foreground">{snap.message}</span>
             </span>
           </label>
           <label className={cn("flex cursor-pointer gap-3 rounded-lg border p-3", mode === "current" && "border-primary ring-1 ring-primary")}>

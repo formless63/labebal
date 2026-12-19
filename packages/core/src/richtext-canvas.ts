@@ -2,11 +2,11 @@
  * Rich text on canvas: run metrics (vector and pixel fonts) and drawing.
  * Layout maths is in richtext.ts.
  */
-import { pixelFont, wholePixelScale, type PixelFont } from "./fonts";
+import { inBetweenPixels, pixelFont, wholePixelScale, type PixelFont } from "./fonts";
 import { paintIconAt } from "./elements";
 import { ICON_SIDE, fitRich, type RichMeasure, type RichText } from "./richtext";
 import type { TextNode } from "./schema";
-import { rasterize, tint, vectorFont, type TextBox } from "./text";
+import { blitPixels, rasterize, vectorFont, type TextBox } from "./text";
 
 const PT_TO_MM = 25.4 / 72;
 type Ctx = CanvasRenderingContext2D;
@@ -14,11 +14,12 @@ type Ctx = CanvasRenderingContext2D;
 /**
  * Whole dots per font pixel (same rule as plain pixel text, `wholePixelScale`),
  * so every run stays crisp with even strokes. fitRich shrinks the size until the
- * snapped layout fits. Continuous when measuring in mm (dpmm null).
+ * snapped layout fits. Continuous when measuring in mm (dpmm null) or when the
+ * text allows in-between pixel sizes (`any`).
  */
-export function pixelScale(sizePt: number, pf: PixelFont, dpmm: number | null) {
+export function pixelScale(sizePt: number, pf: PixelFont, dpmm: number | null, any = false) {
   const k = (sizePt * PT_TO_MM * (dpmm ?? 1)) / pf.pxPerEm;
-  return dpmm === null ? k : wholePixelScale(k);
+  return dpmm === null || any ? k : wholePixelScale(k);
 }
 
 /**
@@ -31,7 +32,7 @@ export function canvasRichMeasure(ctx: Ctx, dpmm: number | null): RichMeasure {
     run(n, text, sizePt, bold) {
       const pf = pixelFont(n.font);
       if (pf) {
-        const k = pixelScale(sizePt, pf, dpmm);
+        const k = pixelScale(sizePt, pf, dpmm, inBetweenPixels(n));
         const ref = rasterize("Hg", n.font, pf);
         const cap = rasterize("H", n.font, pf);
         const adv = text ? rasterize(text, n.font, pf).advance + (bold ? 1 : 0) : 0;
@@ -95,12 +96,11 @@ export function drawRich(ctx: Ctx, n: TextNode, rich: RichText, sizePt: number, 
         const pad = it.cap * ICON_SIDE;
         paintIconAt(ctx, p.icon, x + pad, base - it.cap, it.cap);
       } else if (pf) {
-        const k = pixelScale(it.sizePt, pf, b.dpmm);
+        const k = pixelScale(it.sizePt, pf, b.dpmm, inBetweenPixels(n));
         const r = rasterize(p.text, n.font, pf);
-        const img = tint(r.canvas, paint === "#ffffff" ? "#ffffff" : color);
         const dx = x - pf.pxPerEm * k; // rasters are drawn `pxPerEm` px in from their left edge
         const dy = base - r.base * k;
-        const draw = (off: number) => ctx.drawImage(img, 0, 0, r.canvas.width, r.canvas.height, Math.round(dx + off), Math.round(dy), Math.round(r.canvas.width * k), Math.round(r.canvas.height * k));
+        const draw = (off: number) => blitPixels(ctx, r, dx + off, dy, k, paint === "#ffffff" ? "#ffffff" : color);
         draw(0);
         if (p.bold) draw(Math.max(1, Math.round(k)));
       } else {

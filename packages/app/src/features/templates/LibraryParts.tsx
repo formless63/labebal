@@ -14,6 +14,7 @@ import {
   detachStyleIn,
   LABEL_FONT,
   newId,
+  pixelFont,
   templatesUsingComponent,
   templatesUsingStyle,
   type LabelComponent,
@@ -27,7 +28,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { Input } from "../../components/ui/input";
 import { useLibraryActions } from "../labels/api";
 import { ChoiceField, Field, NumField, PaintField, Row, SwitchField } from "../editor/controls";
-import { FontPicker } from "../editor/NodeProps";
+import { FontPicker, PIXEL_SCALING_TIP } from "../editor/NodeProps";
 import { componentHref, componentToTemplate } from "../editor/library";
 import { useCan } from "../auth/me-client";
 import { TemplateThumb } from "./TemplateThumb";
@@ -185,7 +186,7 @@ function StyleRow({ s, lib, canEdit, onEdit }: { s: TextStyle; lib: Library; can
     await actions.deleteStyle(s.id);
     toast.success(`Deleted “${s.name}”`);
   };
-  const summary = [s.font, s.sizePt && `${s.sizePt} pt`, s.weight && s.weight !== 400 && `weight ${s.weight}`, s.uppercase && "capitals", s.letterSpacing && `spacing ${s.letterSpacing} mm`, s.align]
+  const summary = [s.font, s.sizePt && `${s.sizePt} pt`, s.weight && s.weight !== 400 && `weight ${s.weight}`, s.uppercase && "capitals", s.letterSpacing && `spacing ${s.letterSpacing} mm`, s.pixelScaling === "any" && "in-between pixel sizes", s.align]
     .filter(Boolean)
     .join(" · ");
   return (
@@ -297,6 +298,7 @@ function StyleDialog({ style, isNew, onClose }: { style: TextStyle; isNew: boole
             <PaintField label="Colour" value={s.color} onChange={(color) => set({ color })} allowNone={false} />
             <PaintField label="Outline" value={s.stroke} onChange={(stroke) => set({ stroke: stroke === "none" ? undefined : stroke, strokeMm: stroke === "none" ? undefined : (s.strokeMm ?? 0.15) })} />
           </Row>
+          {s.font && pixelFont(s.font) && <SwitchField label="In-between pixel sizes" hint={PIXEL_SCALING_TIP} checked={s.pixelScaling === "any"} onChange={(v) => set({ pixelScaling: v ? "any" : undefined })} />}
         </div>
         <DialogFooter>
           {isNew && !created ? (

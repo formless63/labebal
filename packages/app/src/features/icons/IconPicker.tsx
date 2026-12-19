@@ -49,12 +49,14 @@ export function IconPicker({
   filled,
   onChange,
   compact,
+  className,
 }: {
   value: string;
   filled?: boolean;
   onChange: (id: string) => void;
   /** Small square trigger (for inline use, e.g. the rule editor). */
   compact?: boolean;
+  className?: string;
 }) {
   const [open, setOpen] = useState(false);
   return (
@@ -65,13 +67,13 @@ export function IconPicker({
             <IconThumb id={value} filled={filled} size={20} />
           </Button>
         ) : (
-          <Button variant="outline" size="sm" className="w-full justify-start gap-2">
+          <Button variant="outline" size="sm" className={cn("w-full justify-start gap-2", className)}>
             <IconThumb id={value} filled={filled} size={20} />
             <span className="truncate">{value || "Choose an icon…"}</span>
           </Button>
         )}
       </PopoverTrigger>
-      <PopoverContent className="w-[min(27rem,calc(100vw-1rem))] p-3" align="start">
+      <PopoverContent className="max-h-(--radix-popover-content-available-height) w-[min(27rem,calc(100vw-1rem))] overflow-y-auto p-3" align="start" collisionPadding={8}>
         {open && (
           <PickerBody
             value={value}

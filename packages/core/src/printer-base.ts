@@ -111,7 +111,7 @@ export interface PrintRunOptions {
   labelType?: number;
   /** Force a print task version instead of niimbluelib's auto-detection (Niimbot). */
   printTask?: string;
-  /** Labels per printer task (default 10): pause / cancel take effect between tasks at the latest. */
+  /** Labels per printer task (default 10, at most what the driver allows): pause / cancel take effect between tasks at the latest. */
   chunkSize?: number;
   /** Skip the first N labels of `jobs` (continue after a failure). */
   skip?: number;
@@ -177,6 +177,8 @@ export abstract class ChunkedPrinter implements LabelPrinter {
   protected run: RunControl | null = null;
   /** Labels per chunk when the caller doesn't say. */
   protected defaultChunk = 10;
+  /** Most labels in one chunk, whatever chunk size the caller asks for. */
+  protected maxChunk = Number.POSITIVE_INFINITY;
 
   constructor(
     readonly id: string,
@@ -221,6 +223,10 @@ export abstract class ChunkedPrinter implements LabelPrinter {
     if (!this.state.connected) throw new Error("Printer not connected");
   }
 
+  /** Around a whole run, while the printer is busy. `endRun` is awaited before the run counts as over. */
+  protected beginRun() {}
+  protected async endRun() {}
+
   protected abstract printChunk(chunk: PrintJob[], opts: PrintRunOptions, report: (doneInChunk: number) => void, control: RunControl, setCurrent: (name: string) => void): Promise<void>;
 
   async print(jobs: PrintPage[], opts: PrintRunOptions): Promise<RunResult> {
@@ -237,12 +243,19 @@ export abstract class ChunkedPrinter implements LabelPrinter {
     };
     this.set({ busy: true, paused: false, error: null, progress: { done: 0, total, current } });
     try {
+      this.beginRun();
       let confirmed = 0;
+      // Chunks of one job's copies share its `load`: decode it once, not for every chunk.
+      let loaded: { load: () => Promise<HTMLCanvasElement>; canvas: Promise<HTMLCanvasElement> } | null = null;
+      const decode = (load: () => Promise<HTMLCanvasElement>) => {
+        if (loaded?.load !== load) loaded = { load, canvas: load() };
+        return loaded.canvas;
+      };
       const result = await runChunks(
-        chunkJobs(todo, opts.chunkSize ?? this.defaultChunk),
+        chunkJobs(todo, Math.min(opts.chunkSize ?? this.defaultChunk, this.maxChunk)),
         async (chunk, _i, report) => {
           const pages = await Promise.all(chunk.map(async (job) =>
-            "load" in job ? { name: job.name, qty: job.qty, canvas: await job.load() } : job,
+            "load" in job ? { name: job.name, qty: job.qty, canvas: await decode(job.load) } : job,
           ));
           const count = countLabels(chunk);
           if (!control.cancelled) await opts.beforeChunk?.(confirmed, count);
@@ -261,6 +274,8 @@ export abstract class ChunkedPrinter implements LabelPrinter {
       });
       return result;
     } finally {
+      // Cleaning up must neither replace the result nor leave the printer busy.
+      await this.endRun().catch((e) => console.warn("after printing", e));
       this.run = null;
       this.set({ busy: false, paused: false });
     }

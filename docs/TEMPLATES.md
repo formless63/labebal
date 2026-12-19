@@ -185,7 +185,8 @@ Starters: **Cable flag**, **AV cable flag** (made for 14 x 75 mm) and
 
 **Text styles** are named looks for text kept in the library: font, size,
 smallest size, fit, weight, letter spacing, line height, alignment, capitals,
-colour and outline. Pick one under **Element > Text > Text style** (or "New
+colour, outline and in-between pixel sizes (pixel fonts: draw between whole
+dot steps so the text fills its box). Pick one under **Element > Text > Text style** (or "New
 style from this text"). Changing a style (Templates page > Text styles > Edit)
 changes every text using it, in every template. A setting you change on one
 text wins over its style (shown as "Changed on this text", with **Use the

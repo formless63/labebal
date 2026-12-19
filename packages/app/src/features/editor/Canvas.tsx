@@ -33,7 +33,7 @@ import { applyMove, blockedInVariant, captureFree, dropInto, freePatch, makeFree
 import { componentHref } from "./library";
 import { nodeLabel } from "./nodes";
 import { tableCellAt, useCanvasA11y } from "./canvas-a11y";
-import { useEditor, useEditorView, writeProps, type Guide } from "./store";
+import { editorReturnId, useEditor, useEditorView, writeProps, type Guide } from "./store";
 
 type Handle = "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
 const HANDLES: Handle[] = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
@@ -643,7 +643,7 @@ export function Canvas({ template, label, invert, view }: CanvasProps) {
     // Double-click an instance: edit its component.
     const own = hit ? nodeById(useEditor.getState().template!, hit) : undefined;
     if (own?.type === "component") {
-      router.push(componentHref(own.ref, useEditor.getState().template!.id));
+      router.push(componentHref(own.ref, editorReturnId()));
       return;
     }
     if (n && (n.type === "text" || n.type === "code" || n.type === "icon" || n.type === "image")) window.dispatchEvent(new CustomEvent("editor:focus-content"));

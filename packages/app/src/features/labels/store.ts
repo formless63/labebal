@@ -14,7 +14,7 @@ import { designStamp } from "./print-stamp";
 import { readStation, saveQueue } from "./print-storage";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
-import { PRINTERS, findPrinter, setCustomSizes, setCustomSwatches, sizesFor, usableSizes, type Label, type Library, type Collation, type LabelSize, type Swatch } from "@labebal/core";
+import { PRINTERS, allMaterials, allRibbons, findPrinter, setCustomSizes, setCustomSwatches, sizesFor, usableSizes, type Label, type Library, type Collation, type LabelSize, type Swatch } from "@labebal/core";
 import { presetDensity, type CalibrationSettings } from "./calibration";
 
 export interface QueueItem {
@@ -50,7 +50,18 @@ export interface PrintSettings extends CalibrationSettings {
   customRibbons?: Swatch[];
   /** Team values for {{team:name}} (Settings > Team values; shared with the team). */
   teamValues?: Record<string, string>;
+  /** Team default stock and ribbon (Settings > Stock and ribbons; shared with the team). */
+  defaultMaterial?: string;
+  defaultRibbon?: string;
+  /** This browser picked its stock / ribbon in the toolbar, so the team default no longer replaces them. */
+  ownSwatch?: boolean;
 }
+
+/** The built-in stock and ribbon before team defaults existed. */
+const BUILT_IN_SWATCH = { material: "white", ribbon: "black" };
+
+/** For settings saved before team defaults: only a changed stock / ribbon counts as this browser's own pick. */
+export const pickedOwnSwatch = (s: Pick<PrintSettings, "material" | "ribbon">) => s.material !== BUILT_IN_SWATCH.material || s.ribbon !== BUILT_IN_SWATCH.ribbon;
 
 type QueueLibrary = Pick<Library, "labels" | "templates">;
 type QueueSnapshot = { snapshot: Label; design: string };
@@ -78,6 +89,13 @@ interface State {
   selectedLabelId: string | null;
   setSettings: (p: Partial<PrintSettings>) => void;
   setPrinter: (model: string) => void;
+  /**
+   * Set the team default stock / ribbon (a missing key is left as is,
+   * undefined clears it). A browser
+   * that hasn't picked its own switches to it; `follow` makes this browser
+   * follow the team default again.
+   */
+  setTeamSwatch: (d: { material?: string; ribbon?: string }, follow?: boolean) => void;
   select: (id: string | null) => void;
   enqueue: (labelId: string, qty?: number, lib?: QueueLibrary) => void;
   enqueueMany: (entries: string[] | QueueSnapshot[], source?: string, lib?: QueueLibrary) => Promise<void>;
@@ -98,11 +116,11 @@ export const useLabelStore = create<State>()(
       settings: {
         printer: "N1",
         sizeId: "n1-14x30",
-        material: "white",
-        ribbon: "black",
+        ...BUILT_IN_SWATCH,
         density: PRINTERS[0].densityDefault,
         marginMm: 0.5,
         invertAll: false,
+        ownSwatch: false,
       },
       queue: [],
       queueReady: false,
@@ -121,6 +139,16 @@ export const useLabelStore = create<State>()(
         if (!p) return;
         const keepSize = usableSizes(model).some((z) => z.id === s.sizeId);
         set({ settings: { ...s, printer: model, density: presetDensity(s, model, s.material), sizeId: keepSize ? s.sizeId : defaultSize(model) } });
+      },
+      setTeamSwatch: (d, follow) => {
+        const s = get().settings;
+        const defaults = { defaultMaterial: "material" in d ? d.material : s.defaultMaterial, defaultRibbon: "ribbon" in d ? d.ribbon : s.defaultRibbon };
+        const own = follow ? false : s.ownSwatch;
+        const apply = own ? {} : {
+          ...(defaults.defaultMaterial && allMaterials().some((m) => m.id === defaults.defaultMaterial) && { material: defaults.defaultMaterial }),
+          ...(defaults.defaultRibbon && allRibbons().some((r) => r.id === defaults.defaultRibbon) && { ribbon: defaults.defaultRibbon }),
+        };
+        get().setSettings({ ...defaults, ...apply, ownSwatch: own });
       },
       select: (id) => set({ selectedLabelId: id }),
       // New lines always get new identities. Completing an older run may
@@ -161,7 +189,9 @@ export const useLabelStore = create<State>()(
         // Unscoped legacy lines have no operator identity. Keep a separate copy
         // without exposing another operator's values in the active queue.
         if (old?.queue?.length) localStorage.setItem("labebal:legacy-queue", JSON.stringify(old.queue));
-        return { ...current, settings: old?.settings ?? current.settings };
+        const settings = old?.settings ?? current.settings;
+        if (settings.ownSwatch === undefined) settings.ownSwatch = pickedOwnSwatch(settings);
+        return { ...current, settings };
       },
     },
   ),

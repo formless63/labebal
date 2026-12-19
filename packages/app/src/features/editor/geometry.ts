@@ -40,15 +40,17 @@ export interface View {
   isDesign: boolean;
 }
 
+/** A label size on a given printer. */
+export function sizeView(size: LabelSize, printer: PrinterProfile, marginMm: number): View {
+  const px = labelPixels(size, printer);
+  const bandX = (size.widthMm - px.w / px.dpmm) / 2;
+  const bandY = (size.heightMm - px.h / px.dpmm) / 2;
+  return { size, printer, ...px, marginMm, bandX, bandY, originX: bandX + marginMm, originY: bandY + marginMm, ...contentSize({ ...px, marginMm }), isDesign: false };
+}
+
 export function makeView(t: Template, sizeId: string, printerModel: string, marginMm: number): View {
   const size = sizeById(sizeId);
-  if (size) {
-    const printer = printerForSize(size);
-    const px = labelPixels(size, printer);
-    const bandX = (size.widthMm - px.w / px.dpmm) / 2;
-    const bandY = (size.heightMm - px.h / px.dpmm) / 2;
-    return { size, printer, ...px, marginMm, bandX, bandY, originX: bandX + marginMm, originY: bandY + marginMm, ...contentSize({ ...px, marginMm }), isDesign: false };
-  }
+  if (size) return sizeView(size, printerForSize(size), marginMm);
   const printer = printerFor(printerModel);
   const dpmm = printer.dpi / 25.4;
   const w = Math.max(8, Math.round((t.design.w + 2 * marginMm) * dpmm));

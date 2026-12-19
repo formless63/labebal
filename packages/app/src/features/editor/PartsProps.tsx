@@ -32,7 +32,7 @@ import { Field, IconBtn, NumField, Row, Section } from "./controls";
 import { componentHref } from "./library";
 import { NodeIcon, nodeLabel } from "./nodes";
 import { addInstance, applyStyle, nodeById, createComponentFromSelection, createStyleFromText, detachSelection, resetStyleOverrides, setInstanceOverride, updateStyleFromText } from "./ops";
-import { useEditor } from "./store";
+import { editorReturnId, useEditor } from "./store";
 
 const STYLE_LABELS: Record<(typeof TEXT_STYLE_KEYS)[number], string> = {
   font: "font",
@@ -48,6 +48,7 @@ const STYLE_LABELS: Record<(typeof TEXT_STYLE_KEYS)[number], string> = {
   color: "colour",
   stroke: "outline",
   strokeMm: "outline width",
+  pixelScaling: "in-between pixel sizes",
 };
 
 /* ------------------------------------------------------------- text style */
@@ -56,6 +57,8 @@ const STYLE_LABELS: Record<(typeof TEXT_STYLE_KEYS)[number], string> = {
 export function TextStyleField({ node }: { node: TextNode }) {
   const { data: lib } = useLibrary();
   const variantId = useEditor((s) => s.variantId);
+  // A one-off may use library styles, but never writes to the library.
+  const oneOff = useEditor((s) => s.mode.kind === "one-off");
   const styles = lib?.styles ?? [];
   const style = node.style ? styles.find((s) => s.id === node.style) : undefined;
   const own = node.styleOverrides ?? [];
@@ -99,10 +102,12 @@ export function TextStyleField({ node }: { node: TextNode }) {
                 </span>
               </SelectItem>
             ))}
-            <SelectSeparator />
-            <SelectItem value="__new" className="text-xs">
-              + New style from this text…
-            </SelectItem>
+            {!oneOff && <SelectSeparator />}
+            {!oneOff && (
+              <SelectItem value="__new" className="text-xs">
+                + New style from this text…
+              </SelectItem>
+            )}
           </SelectContent>
         </Select>
         {style && (
@@ -119,9 +124,11 @@ export function TextStyleField({ node }: { node: TextNode }) {
             <Button size="xs" variant="outline" onClick={() => resetStyleOverrides(node.id)}>
               <IconArrowBackUp /> Use the style
             </Button>
-            <Button size="xs" variant="outline" onClick={() => updateStyleFromText(node.id)} title="Every text using this style changes, in every template">
-              <IconLink /> Update “{style.name}”
-            </Button>
+            {!oneOff && (
+              <Button size="xs" variant="outline" onClick={() => updateStyleFromText(node.id)} title="Every text using this style changes, in every template">
+                <IconLink /> Update “{style.name}”
+              </Button>
+            )}
           </div>
         </div>
       )}
@@ -144,7 +151,6 @@ function overridable(c: LabelComponent) {
 
 export function InstanceSection({ node }: { node: ComponentNode }) {
   const { data: lib } = useLibrary();
-  const t = useEditor((s) => s.template)!;
   const variantId = useEditor((s) => s.variantId);
   const router = useRouter();
   const c = lib?.components?.find((x) => x.id === node.ref);
@@ -173,7 +179,7 @@ export function InstanceSection({ node }: { node: ComponentNode }) {
         </div>
         <p className="text-[11px] text-muted-foreground">Edit the component to change every copy of it, in every template. Below you can change this copy&apos;s texts only.</p>
         <div className="flex flex-wrap gap-1">
-          <Button size="xs" onClick={() => router.push(componentHref(c.id, t.id))}>
+          <Button size="xs" onClick={() => router.push(componentHref(c.id, editorReturnId()))}>
             <IconPencil /> Edit component
           </Button>
           <Button size="xs" variant="outline" disabled={!!variantId} onClick={() => detachSelection()} title="Replace this instance by a plain group you can change freely (it stops following the component)">
@@ -240,6 +246,7 @@ export function ComponentMenuItems() {
   const { data: lib } = useLibrary();
   const mode = useEditor((s) => s.mode);
   const comps = (lib?.components ?? []).filter((c) => mode.kind !== "component" || !wouldCycle(c.id, mode.id, lib ?? {}));
+  if (mode.kind === "one-off" && !comps.length) return null;
   return (
     <>
       <DropdownMenuSeparator />
@@ -342,6 +349,7 @@ export function ComponentSettings() {
 
 /** Button for the Layers toolbar. */
 export function MakeComponentButton({ disabled }: { disabled: boolean }) {
+  if (useEditor((s) => s.mode.kind === "one-off")) return null;
   return (
     <IconBtn tip="Make component: save the selection in the library to reuse in any template" disabled={disabled} onClick={() => void makeComponentFromSelection()}>
       <IconComponents />

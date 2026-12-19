@@ -156,6 +156,9 @@ export const FAMILIES: Family[] = [
   { scope: "shared", key: "folder:", id: ENTRY_ID, schema: z.literal(true), role: "editor", merge: keepServer },
   // Team values for {{team:name}} (company, address...): names as core TEAM_VALUE_NAME.
   { scope: "shared", key: "team:", id: /^[a-z][a-z0-9_-]{0,39}$/, schema: z.string().max(2000), role: "editor", merge: keepServer },
+  // Stock and ribbon a browser uses until it picks its own in the toolbar.
+  { scope: "shared", key: "defaultStock", schema: z.string().min(1).max(60), role: "editor", merge: keepServer },
+  { scope: "shared", key: "defaultRibbon", schema: z.string().min(1).max(60), role: "editor", merge: keepServer },
   { scope: "user", key: "favourites", schema: idList(2000), role: "viewer", merge: union(2000), list: { max: 2000 } },
   { scope: "user", key: "pinned", schema: idList(500), role: "viewer", merge: union(500), list: { max: 500 } },
   { scope: "user", key: "openFolders", schema: idList(2000), role: "viewer", merge: union(2000), list: { max: 2000 } },
@@ -335,6 +338,9 @@ export interface SharedSlices {
   newFolders: string[];
   /** Team values ({{team:name}}), name -> text. */
   teamValues: Record<string, string>;
+  /** Default stock and ribbon for browsers that haven't picked their own. */
+  defaultStock?: string;
+  defaultRibbon?: string;
 }
 
 const stripUndefined = <T extends object>(o: T): T => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as T;
@@ -364,6 +370,8 @@ export function sharedToMap(s: SharedSlices): Record<string, unknown> {
   for (const [k, v] of Object.entries(s.usage)) m[`usage:${k}`] = stripUndefined(v);
   for (const f of s.newFolders) m[`folder:${f}`] = true;
   for (const [k, v] of Object.entries(s.teamValues ?? {})) m[`team:${k}`] = v;
+  if (s.defaultStock) m.defaultStock = s.defaultStock;
+  if (s.defaultRibbon) m.defaultRibbon = s.defaultRibbon;
   return m;
 }
 
@@ -396,6 +404,8 @@ export function mapToShared(m: Record<string, unknown>, lastSeen: Record<string,
       .map(([k]) => k)
       .sort(byName),
     teamValues: Object.fromEntries(entriesWith(m, "team:").sort(([a], [b]) => byName(a, b))) as Record<string, string>,
+    defaultStock: typeof m.defaultStock === "string" ? m.defaultStock : undefined,
+    defaultRibbon: typeof m.defaultRibbon === "string" ? m.defaultRibbon : undefined,
   };
 }
 

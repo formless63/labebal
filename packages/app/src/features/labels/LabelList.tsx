@@ -16,6 +16,8 @@ import {
   IconFolderOpen,
   IconFolderPlus,
   IconFolders,
+  IconLayoutGrid,
+  IconPencilPlus,
   IconPhoto,
   IconPin,
   IconPinnedOff,
@@ -47,6 +49,7 @@ import {
 import { Input } from "../../components/ui/input";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useCan } from "../auth/me-client";
+import { Link } from "../../lib/router";
 import { cn } from "../../lib/utils";
 import { useRuns } from "../runs/api";
 import { exportPngs, exportProofPdf, type ExportItem } from "../library/export";
@@ -56,6 +59,8 @@ import { LIBRARY_KEY, useLibraryActions } from "./api";
 import { isInverted, usePrintContext } from "./context";
 import { LabelGrid } from "./LabelGrid";
 import { LabelPreview } from "./LabelPreview";
+import { useListView } from "./list-view";
+import { PreviewGrid, type PreviewSection } from "./PreviewGrid";
 import { NewLabelDialog } from "./NewLabelDialog";
 import { useLabelStore } from "./store";
 import { PackBadge } from "../packs/PackBadge";
@@ -66,8 +71,13 @@ import { EMPTY_LABEL_FILTER, activeCount, labelFacts, matchLabel, tagCounts, typ
 import { ActiveTagChips, LabelFilterButton } from "../library/FilterButton";
 import { parseTags, userTags } from "../library/tags";
 
-type View = "folders" | "favourites";
 const DRAG = "application/x-labebal-labels";
+/** `narrow`: hides the name of a view that isn't current when the list is narrow (the star goes first). */
+const VIEWS = [
+  { id: "folders", name: "Folders", icon: IconFolders, narrow: "@max-[21rem]:hidden" },
+  { id: "favourites", name: "Favorites", icon: IconStar, narrow: "@max-[25rem]:hidden" },
+  { id: "previews", name: "Previews", icon: IconLayoutGrid, narrow: "@max-[21rem]:hidden" },
+] as const;
 const INDENT = 14;
 
 export function LabelList({ lib }: { lib: Library }) {
@@ -88,7 +98,7 @@ export function LabelList({ lib }: { lib: Library }) {
   const { data: runs } = useRuns();
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<LabelFilter>(EMPTY_LABEL_FILTER);
-  const [view, setView] = useState<View>("folders");
+  const { view, setView } = useListView();
   /** Folder new labels go into (the last folder clicked). */
   const [here, setHere] = useState("");
   const [checked, setChecked] = useState<Set<string>>(new Set());
@@ -121,7 +131,7 @@ export function LabelList({ lib }: { lib: Library }) {
   // Search, filters and favourites are flat lists; the tree is the default view.
   const flat = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q && view === "folders" && !filtering) return null;
+    if (!q && view !== "favourites" && !filtering) return null;
     const fav = new Set(favourites);
     return lib.labels
       .filter((l) => view !== "favourites" || fav.has(l.id))
@@ -205,9 +215,25 @@ export function LabelList({ lib }: { lib: Library }) {
     }
     return out;
   }, [flat, tree, pinnedLabels, open, search, filtering, lib.labels.length]);
+  // Previews: the same labels as cards, grouped by the same (collapsible) folders.
+  const sections = useMemo((): PreviewSection[] => {
+    if (view !== "previews") return [];
+    if (flat) return [{ key: "found", labels: flat, showFolder: true, empty: search || filtering ? "No labels match." : undefined }];
+    const out: PreviewSection[] = [];
+    if (pinnedLabels.length) out.push({ key: "pinned", title: "Pinned", labels: pinnedLabels, showFolder: true });
+    const folder = (f: TreeFolder) => {
+      const isOpen = open.has(f.path);
+      out.push({ key: "folder:" + f.path, folder: f, labels: isOpen ? f.labels : [], empty: isOpen && !f.count && !f.folders.length ? "Empty: drag labels here." : undefined });
+      if (isOpen) f.folders.forEach(folder);
+    };
+    tree.folders.forEach(folder);
+    if (tree.labels.length) out.push({ key: "loose", title: tree.folders.length ? "Not in a folder" : undefined, labels: tree.labels });
+    if (!lib.labels.length) out.push({ key: "none", labels: [], empty: "No labels yet." });
+    return out;
+  }, [view, flat, tree, pinnedLabels, open, search, filtering, lib.labels.length]);
   const scroll = useRef<HTMLDivElement>(null);
   const virt = useVirtualizer({
-    count: rows.length, getScrollElement: () => scroll.current, overscan: 5,
+    count: view === "previews" ? 0 : rows.length, getScrollElement: () => scroll.current, overscan: 5,
     estimateSize: (i) => rows[i].kind === "label" ? 54 : 32,
     getItemKey: (i) => {
       const r = rows[i];
@@ -550,7 +576,7 @@ export function LabelList({ lib }: { lib: Library }) {
   const loose = tree.labels;
   return (
     <aside className="flex min-h-0 flex-col border-r bg-card">
-      <div className="space-y-2 p-3">
+      <div className="@container space-y-2 p-3">
         <div className="flex items-center gap-2">
           <h2 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Labels</h2>
           <Input className="h-8" placeholder="Search…" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Search labels" />
@@ -558,12 +584,12 @@ export function LabelList({ lib }: { lib: Library }) {
         </div>
         <ActiveTagChips tags={filter.tags} onRemove={(t) => setFilter({ ...filter, tags: filter.tags.filter((x) => x !== t) })} />
         <div className="flex items-center gap-1">
-          <Button size="sm" variant={view === "folders" ? "secondary" : "ghost"} className="h-7 gap-1 px-1.5" onClick={() => setView("folders")} aria-pressed={view === "folders"}>
-            <IconFolders /> Folders
-          </Button>
-          <Button size="sm" variant={view === "favourites" ? "secondary" : "ghost"} className="h-7 gap-1 px-1.5" onClick={() => setView("favourites")} aria-pressed={view === "favourites"}>
-            <IconStar /> Favorites
-          </Button>
+          {VIEWS.map(({ id, name, icon: Icon, narrow }) => (
+            <Button key={id} size="sm" variant={view === id ? "secondary" : "ghost"} className="h-7 gap-1 px-1.5" onClick={() => setView(id)} aria-pressed={view === id} aria-label={name} title={name}>
+              <Icon />
+              <span className={cn(view !== id && narrow)}>{name}</span>
+            </Button>
+          ))}
           <LabelFilterButton value={filter} onChange={setFilter} tags={allTags} templates={templateChoices} />
           <span className="ml-auto" />
           <Button size="icon-sm" variant="ghost" title="New folder" onClick={() => void newFolder()}>
@@ -585,6 +611,20 @@ export function LabelList({ lib }: { lib: Library }) {
           </DropdownMenu>
         </div>
       </div>
+      {view === "previews" ? (
+        <PreviewGrid
+          lib={lib}
+          sections={sections}
+          selected={selected}
+          favourites={favourites}
+          pinned={pinned}
+          canQueue={canQueue && !busy}
+          renderFolder={folderRow}
+          onOpen={(l) => (select(l.id), setHere(folderOf(l)))}
+          onFavourite={toggleFavourite}
+          onQueue={(l) => void addLabels([l])}
+        />
+      ) : (
       <div ref={scroll} className="min-h-0 flex-1 overflow-y-auto px-2">
         <ul className="relative" style={{ height: virt.getTotalSize() }}>
           {virt.getVirtualItems().map((v) => {
@@ -602,6 +642,7 @@ export function LabelList({ lib }: { lib: Library }) {
           })}
         </ul>
       </div>
+      )}
       {checked.size > 0 && (
         <div className="flex flex-wrap items-center gap-1.5 border-t bg-muted/50 px-3 py-2 text-sm">
           <span className="mr-auto">{checked.size} selected</span>
@@ -632,6 +673,13 @@ export function LabelList({ lib }: { lib: Library }) {
         <Button disabled={!canEdit} size="sm" variant="outline" onClick={() => void newLabel()} title={here ? `New label in ${here}` : "New label"}>
           <IconPlus /> New label
         </Button>
+        {canPrint && (
+          <Button asChild size="sm" variant="outline" title="Write and print a label without adding it to the library">
+            <Link href="/one-off">
+              <IconPencilPlus /> New one-off
+            </Link>
+          </Button>
+        )}
         <Button size="sm" variant="outline" disabled={!canEdit} onClick={() => fileInput.current?.click()} title="P-touch .lbx, NiimBlue .json, ZPL, labebal template or library files">
           <IconUpload /> Import
         </Button>

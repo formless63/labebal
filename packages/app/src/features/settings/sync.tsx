@@ -38,6 +38,8 @@ function readShared() {
     usage: ps.usage,
     newFolders: useLibraryPrefs.getState().newFolders,
     teamValues: ls.teamValues ?? {},
+    defaultStock: ls.defaultMaterial,
+    defaultRibbon: ls.defaultRibbon,
   });
 }
 
@@ -53,6 +55,9 @@ function writeShared(m: Record<string, unknown>) {
     )
   )
     useLabelStore.setState({ settings: { ...ls, ...labelPatch } });
+  // After the custom stock above: a browser that hasn't picked its own follows a new team default.
+  const now = useLabelStore.getState().settings;
+  if (now.defaultMaterial !== s.defaultStock || now.defaultRibbon !== s.defaultRibbon) useLabelStore.getState().setTeamSwatch({ material: s.defaultStock, ribbon: s.defaultRibbon });
   const printerPatch = { models: s.models as Record<string, ModelDefaults>, profiles: s.profiles as unknown as Record<string, SavedPrinter>, usage: s.usage };
   if (!same({ models: ps.models, profiles: ps.profiles, usage: ps.usage }, printerPatch)) usePrinterStore.setState(printerPatch);
   if (!same(useLibraryPrefs.getState().newFolders, s.newFolders)) useLibraryPrefs.setState({ newFolders: s.newFolders });

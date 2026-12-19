@@ -74,6 +74,27 @@ export const wholePixelScale = (k: number) => (k < 0.5 ? k : Math.max(1, Math.ro
  */
 export const fittingPixelScale = (room: number) => (room >= 1 ? Math.floor(room + 1e-6) : room);
 
+/**
+ * Scale for a pixel font allowed to draw at in-between sizes
+ * (`TextNode.pixelScaling: "any"`): `k` itself, except that a whole scale
+ * just below it is taken when it costs at most one dot over the text's longest
+ * side (`spanPx` font pixels), so strokes stay even whenever that is free.
+ */
+export const anyPixelScale = (k: number, spanPx: number) => {
+  const whole = Math.floor(k + 1e-6);
+  return whole >= 1 && (k - whole) * spanPx <= 1 ? whole : k;
+};
+
+/** Does this text let its pixel font draw at in-between (fractional) scales? */
+export const inBetweenPixels = (n: { pixelScaling?: "whole" | "any" }) => n.pixelScaling === "any";
+
+/**
+ * Dots per font pixel a pixel-font text is drawn at for a wanted scale `k`:
+ * the nearest whole scale (`wholePixelScale`), or with in-between sizes on,
+ * `k` itself (`anyPixelScale`; `spanPx` as there, 0 = exact).
+ */
+export const snapPixelScale = (k: number, any: boolean, spanPx = 0) => (any ? anyPixelScale(k, spanPx) : wholePixelScale(k));
+
 /** Built-in fonts (served from /fonts in the app). Brand and pixel fonts come as uploads or with a pack (installed as font assets). */
 export const BUILTIN_FONTS: FontDef[] = [
   // Label fonts (SIL OFL, variable weight: 600-800 prints solid on 203 dpi thermal; licences in assets/fonts/licenses).

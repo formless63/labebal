@@ -142,7 +142,7 @@ export function Toolbar() {
         <SizePicker />
       </Field>
       <Field label="Stock">
-        <Pick value={settings.material} onChange={(v) => set({ material: v })} options={swatchOptions(materials)} />
+        <Pick value={settings.material} onChange={(v) => set({ material: v, ownSwatch: true })} options={swatchOptions(materials)} />
         <ThermalBadge kind={thermal.kind} problem={thermal.problem} />
         {media && media.id !== "gap" && (
           <span className="flex items-center gap-1 text-xs text-muted-foreground">
@@ -155,7 +155,7 @@ export function Toolbar() {
       </Field>
       {thermal.ribbon && (
         <Field label={cassette ? "Text colour" : "Ribbon"}>
-          <Pick value={settings.ribbon} onChange={(v) => set({ ribbon: v })} options={swatchOptions(ribbons)} />
+          <Pick value={settings.ribbon} onChange={(v) => set({ ribbon: v, ownSwatch: true })} options={swatchOptions(ribbons)} />
         </Field>
       )}
       <Field label="Margin">

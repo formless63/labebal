@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { IconAlertTriangle } from "@tabler/icons-react";
 import { CODE_FORMATS, CODE_FORMAT_IDS, codeEncoderReady, codeProblem, loadCodeEncoder, placeholdersIn, type CodeFormat, type CodeNode } from "@labebal/core";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "../../components/ui/select";
+import { cn } from "../../lib/utils";
 import { Field } from "./controls";
 
 const GROUPS = [...new Set(CODE_FORMAT_IDS.map((f) => CODE_FORMATS[f].group))];
@@ -13,11 +14,11 @@ const ECC_LABELS = { L: "Low (7%)", M: "Medium (15%)", Q: "High (25%)", H: "High
 /** Error-correction choices the node's format supports (empty: the format picks its own). */
 export const eccOptions = (f: CodeFormat) => (CODE_FORMATS[f]?.ecc ?? []).map((v) => ({ value: v, label: ECC_LABELS[v] }));
 
-export function CodeFormatField({ value, onChange }: { value: CodeFormat; onChange: (f: CodeFormat) => void }) {
+export function CodeFormatField({ value, onChange, className }: { value: CodeFormat; onChange: (f: CodeFormat) => void; className?: string }) {
   return (
     <Field label="Kind" hint={CODE_FORMATS[value] ? `Holds ${CODE_FORMATS[value].holds}.` : undefined}>
       <Select value={value} onValueChange={(v) => onChange(v as CodeFormat)}>
-        <SelectTrigger size="sm" className="h-7 w-full text-xs" aria-label="Kind">
+        <SelectTrigger size="sm" className={cn("h-7 w-full text-xs", className)} aria-label="Kind">
           <SelectValue />
         </SelectTrigger>
         <SelectContent>

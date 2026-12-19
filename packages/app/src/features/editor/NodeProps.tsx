@@ -24,6 +24,7 @@ import {
   effectiveNode,
   findParent,
   isBuiltinFont,
+  pixelFont,
   variantsShowing,
   is2d,
   type FontDef,
@@ -32,6 +33,7 @@ import {
   type Rotation,
   type TextNode,
 } from "@labebal/core";
+import { cn } from "../../lib/utils";
 import { Button } from "../../components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "../../components/ui/dropdown-menu";
 import { Input } from "../../components/ui/input";
@@ -233,7 +235,7 @@ function ShowWhen({ id, rule }: { id: string; rule: NonNullable<LabelNode["showW
   return <SizeRuleEditor rule={rule} marginMm={marginMm} onChange={(r) => updateProps(id, { showWhen: r }, `showWhen:${id}`)} />;
 }
 
-type SetFn = (patch: Record<string, unknown>, key?: string) => void;
+export type SetFn = (patch: Record<string, unknown>, key?: string) => void;
 
 /* ----------------------------------------------------------------- text */
 
@@ -241,6 +243,8 @@ type SetFn = (patch: Record<string, unknown>, key?: string) => void;
 export function BoundTextInput({ value, onChange, multiline = true, label }: { value: string; onChange: (v: string) => void; multiline?: boolean; label: string }) {
   const teamValues = useLabelStore((s) => s.settings.teamValues) ?? {};
   const t = useEditor((s) => s.template)!;
+  // A one-off has no fields of its own, only the automatic ones.
+  const oneOff = useEditor((s) => s.mode.kind === "one-off");
   const ref = useRef<HTMLTextAreaElement & HTMLInputElement>(null);
   useEffect(() => {
     const focus = () => ref.current?.focus();
@@ -257,7 +261,7 @@ export function BoundTextInput({ value, onChange, multiline = true, label }: { v
     });
   };
   return (
-    <Field label={label} hint="Type fixed text, or insert a field: {{name}} is replaced by each label's value.">
+    <Field label={label} hint={oneOff ? "Type text, or insert a date, number or team value." : "Type fixed text, or insert a field: {{name}} is replaced by each label's value."}>
       {multiline ? (
         <Textarea ref={ref} rows={2} className="min-h-0 text-sm" value={value} onChange={(e) => onChange(e.target.value)} aria-label={label} />
       ) : (
@@ -266,18 +270,18 @@ export function BoundTextInput({ value, onChange, multiline = true, label }: { v
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button variant="ghost" size="xs" className="text-muted-foreground">
-            <IconPlus /> Insert field
+            <IconPlus /> {oneOff ? "Insert date, number…" : "Insert field"}
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start">
-          <DropdownMenuLabel>Fields</DropdownMenuLabel>
+          {!oneOff && <DropdownMenuLabel>Fields</DropdownMenuLabel>}
           {t.fields.map((f) => (
             <DropdownMenuItem key={f.key} onSelect={() => insert(`{{${f.key}}}`)}>
               {f.label} <span className="ml-auto font-mono text-[10px] text-muted-foreground">{`{{${f.key}}}`}</span>
             </DropdownMenuItem>
           ))}
-          {!t.fields.length && <DropdownMenuItem disabled>No fields yet (add them under Fields)</DropdownMenuItem>}
-          <DropdownMenuSeparator />
+          {!oneOff && !t.fields.length && <DropdownMenuItem disabled>No fields yet (add them under Fields)</DropdownMenuItem>}
+          {!oneOff && <DropdownMenuSeparator />}
           <DropdownMenuLabel>Automatic</DropdownMenuLabel>
           {TOKENS.map((k) => (
             <DropdownMenuItem key={k.token} onSelect={() => insert(k.token)}>
@@ -305,7 +309,8 @@ export function BoundTextInput({ value, onChange, multiline = true, label }: { v
   );
 }
 
-export function FontPicker({ value, onChange }: { value: string; onChange: (f: string) => void }) {
+/** `bare`: only the picker, without its "Font" caption. */
+export function FontPicker({ value, onChange, bare, className }: { value: string; onChange: (f: string) => void; bare?: boolean; className?: string }) {
   const fonts = useFonts();
   const known = fonts.some((f) => f.family === value) || SYSTEM_FONTS.includes(value);
   const builtin = fonts.filter((f) => BUILTIN_FONTS.some((b) => b.family === f.family && b.url === f.url));
@@ -316,48 +321,57 @@ export function FontPicker({ value, onChange }: { value: string; onChange: (f: s
       {note && <span className="ml-1 text-[10px] text-muted-foreground">{note}</span>}
     </SelectItem>
   );
+  const picker = (
+    <Select value={value} onValueChange={onChange}>
+      <SelectTrigger size="sm" className={cn("h-7 w-full text-xs", className)} aria-label="Font">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        <SelectGroup>
+          <SelectLabel>Built-in pixel fonts</SelectLabel>
+          {builtin.map((f) => item(f))}
+        </SelectGroup>
+        {uploaded.length > 0 && (
+          <SelectGroup>
+            <SelectLabel>Uploaded</SelectLabel>
+            {uploaded.map((f) => item(f, isBuiltinFont(f.family) ? "replaces built-in" : f.pixel ? "pixel" : undefined))}
+          </SelectGroup>
+        )}
+        <SelectGroup>
+          <SelectLabel>Smooth fonts</SelectLabel>
+          {SYSTEM_FONTS.map((f) => (
+            <SelectItem key={f} value={f} className="text-xs">
+              <span style={{ fontFamily: f }}>{f}</span>
+            </SelectItem>
+          ))}
+          {!known && value && (
+            <SelectItem value={value} className="text-xs">
+              {value}
+            </SelectItem>
+          )}
+        </SelectGroup>
+      </SelectContent>
+    </Select>
+  );
+  if (bare) return picker;
   return (
     <Field label="Font" hint="Pixel fonts print crisply at their native sizes; other fonts are smoothed to dots. Upload your own under Settings.">
-      <Select value={value} onValueChange={onChange}>
-        <SelectTrigger size="sm" className="h-7 w-full text-xs" aria-label="Font">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectGroup>
-            <SelectLabel>Built-in pixel fonts</SelectLabel>
-            {builtin.map((f) => item(f))}
-          </SelectGroup>
-          {uploaded.length > 0 && (
-            <SelectGroup>
-              <SelectLabel>Uploaded</SelectLabel>
-              {uploaded.map((f) => item(f, isBuiltinFont(f.family) ? "replaces built-in" : f.pixel ? "pixel" : undefined))}
-            </SelectGroup>
-          )}
-          <SelectGroup>
-            <SelectLabel>Smooth fonts</SelectLabel>
-            {SYSTEM_FONTS.map((f) => (
-              <SelectItem key={f} value={f} className="text-xs">
-                <span style={{ fontFamily: f }}>{f}</span>
-              </SelectItem>
-            ))}
-            {!known && value && (
-              <SelectItem value={value} className="text-xs">
-                {value}
-              </SelectItem>
-            )}
-          </SelectGroup>
-        </SelectContent>
-      </Select>
+      {picker}
     </Field>
   );
 }
 
-/**
- * Text properties as they look with the text's style applied. Changing a
- * style property on a styled text (outside variants) records it as this
- * text's own override, so the style no longer changes it.
- */
 function StyledTextSection({ node, set }: { node: TextNode; set: SetFn }) {
+  const [shown, setStyled] = useStyledText(node, set);
+  return <TextSection node={shown} set={setStyled} />;
+}
+
+/**
+ * Text properties as they look with the text's style applied, and a setter:
+ * changing a style property on a styled text (outside variants) records it as
+ * this text's own override, so the style no longer changes it.
+ */
+export function useStyledText(node: TextNode, set: SetFn): [TextNode, SetFn] {
   const { data: lib } = useLibrary();
   const variantId = useEditor((s) => s.variantId);
   const shown = node.style ? applyTextStyle(node, lib?.styles) : node;
@@ -368,8 +382,11 @@ function StyledTextSection({ node, set }: { node: TextNode; set: SetFn }) {
     const own = [...new Set([...(node.styleOverrides ?? []), ...keys])] as TextNode["styleOverrides"];
     set({ ...patch, styleOverrides: own }, key ?? `props:${node.id}:${Object.keys(patch).join(",")}`);
   };
-  return <TextSection node={shown} set={setStyled} />;
+  return [shown, setStyled];
 }
+
+/** Tooltip of the "In-between pixel sizes" switch (pixel fonts). */
+export const PIXEL_SCALING_TIP = "Pixel font: lets it draw between whole sizes (e.g. 1.5 dots per font pixel) so it fills the box. Strokes may print unevenly, some pixels 1 dot, others 2.";
 
 function TextSection({ node, set }: { node: TextNode; set: SetFn }) {
   const id = node.id;
@@ -449,6 +466,7 @@ function TextSection({ node, set }: { node: TextNode; set: SetFn }) {
             <SwitchField label="CAPITALS" checked={!!node.uppercase} onChange={(v) => set({ uppercase: v || undefined })} />
           </div>
         </Row>
+        {pixelFont(node.font) && <SwitchField label="In-between pixel sizes" hint={PIXEL_SCALING_TIP} checked={node.pixelScaling === "any"} onChange={(v) => set({ pixelScaling: v ? "any" : undefined })} />}
       </Section>
       <Section title="Color">
         <PaintField label="Text" value={node.color} onChange={(color) => set({ color })} allowNone={false} />

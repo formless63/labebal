@@ -21,4 +21,6 @@ Measured on an N1 (firmware 4.08/10.32, hardware
 - **Lid flag is reversed** in the N1 heartbeat (shut -> `lidClosed: false`);
   corrected via `LID_FLAG_INVERTED` in `printer.ts`. With the lid open the
   tags can't be read (both report not present).
+- **Copies are sent one by one.** The N1 prints one copy of a page sent with a
+  quantity above 1, then makes no progress, so every copy is its own print task.
 - Settings reported: connection sound on, power sound off, auto power-off = 3.

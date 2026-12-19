@@ -2,15 +2,17 @@
  * Printer connections (Web Bluetooth / Web Serial) and printing via niimbluelib.
  * Framework-free: UI layers subscribe to state changes.
  *
- * - `PrinterConnection`: one printer. `print()` sends a run in small chunks
- *   (one niimbluelib print task each), reports progress per label, and can be
- *   paused / resumed / cancelled between labels.
+ * - `PrinterConnection`: one printer. `print()` sends every copy as its own
+ *   niimbluelib print task (the N1 prints one copy of a page sent with a
+ *   quantity above 1), reports progress per label, and can be paused / resumed /
+ *   cancelled between labels.
  * - `PrinterRegistry`: several printers connected at once (e.g. N1 + M2).
  */
 import {
   ImageEncoder,
   LabelType,
   PageColorType,
+  PrintError,
   instantiateClient,
   printTaskNames,
   type CombinedRfidInfo,
@@ -21,7 +23,7 @@ import {
   type PrinterInfo,
 } from "@mmote/niimbluelib";
 import type { RollInfo } from "./media";
-import { countLabels, type RunControl } from "./print-plan";
+import type { RunControl } from "./print-plan";
 import { ChunkedPrinter, emptySnapshot, untilAborted, type DeviceInfo, type LabelPrinter, type LiveStatus, type PrintJob, type PrintRunOptions, type PrinterSnapshot, type Transport } from "./printer-base";
 
 export * from "./printer-base";
@@ -36,13 +38,42 @@ export const transportsSupported = () => ({
 
 export const disconnectedSnapshot = emptySnapshot;
 
+type Progress = Pick<PrintProgressEvent, "page" | "pagePrintProgress" | "pageFeedProgress">;
+
 /** Labels done according to a niimbluelib progress event (a page counts once printed and fed). */
-export const pagesDone = (e: Pick<PrintProgressEvent, "page" | "pagePrintProgress" | "pageFeedProgress">) =>
+export const pagesDone = (e: Progress) =>
   Math.max(0, e.pagePrintProgress >= 100 && e.pageFeedProgress >= 100 ? e.page : e.page - 1);
+
+/** A label fails after this long without any progress (restarted by every step forward). */
+const STALL_LIMIT_MS = 20_000;
+/** Pause between status requests, and between attempts to end a task. */
+const POLL_MS = 200;
+/** How long the printer may take to answer one request while it prints. */
+const REPLY_LIMIT_MS = 3_000;
+/** How long to wait for the printer to end a printed (or canceled) task, and one that already failed. */
+const CLOSE_LIMIT_MS = 10_000;
+const FAILED_CLOSE_LIMIT_MS = 5_000;
+/** Reading the roll after a run. */
+const ROLL_LIMIT_MS = 5_000;
+
+/** Print tasks that report completion through the print status; the others bring their own way to wait. */
+const STATUS_POLLED = new Set<PrintTaskName>(["B1", "D110", "D110M_V4", "H1S"]);
+
+/** Resolve `p`, or undefined after `ms`. */
+function within<T>(p: Promise<T>, ms: number): Promise<T | undefined> {
+  let timer: ReturnType<typeof setTimeout>;
+  return Promise.race([p, new Promise<undefined>((r) => (timer = setTimeout(r, ms, undefined)))]).finally(() => clearTimeout(timer));
+}
 
 /** A Niimbot printer over Web Bluetooth / Web Serial (niimbluelib). */
 export class PrinterConnection extends ChunkedPrinter {
   private client: NiimbotAbstractClient | null = null;
+  /** Each copy is its own print task: the next image is only sent once the previous label is out. */
+  protected maxChunk = 1;
+  /** Label whose print task the printer did not end in this run. */
+  private unclosed: string | null = null;
+  /** Undoes `beginRun`. */
+  private restore: (() => Promise<void>) | null = null;
 
   constructor(id = "p1") {
     super(id, "niimbot");
@@ -51,11 +82,24 @@ export class PrinterConnection extends ChunkedPrinter {
   /** Use an already-connected client (tests with a mocked / virtual client, custom transports). */
   attachClient(client: NiimbotAbstractClient) {
     this.client = client;
+    this.watch(client);
     const meta = client.getModelMetadata();
     this.set({ connected: true, error: null, model: meta?.model ?? null, status: meta ? `Connected: ${meta.model}` : "Connected", printTask: client.getPrintTaskType() ?? null });
   }
 
+  private watch(client: NiimbotAbstractClient) {
+    client.on("disconnect", () => {
+      if (this.client === client) this.gone();
+    });
+    // niimbluelib re-reads the tag on connect and when the lid / roll changes; `endRun` does after printing.
+    client.on("rfidinfofetched", (e) => {
+      // A read that failed after printing says nothing about the roll: keep the known one.
+      if (this.client === client && (e.info.labelRfidInfo || !this.run)) this.set({ roll: rollFromRfid(e.info) });
+    });
+  }
+
   private gone() {
+    this.run?.resume(); // a paused run has to wake up to end
     this.set({ connected: false, model: null, status: "Disconnected", roll: null, device: null, live: null, printTask: null });
   }
 
@@ -65,10 +109,8 @@ export class PrinterConnection extends ChunkedPrinter {
     const client = instantiateClient(transport);
     this.client = client;
     let deviceName = "";
-    client.on("disconnect", () => this.gone());
+    this.watch(client);
     client.on("heartbeat", (e) => this.set({ live: liveFromHeartbeat(e.data, client.getModelMetadata()?.model) }));
-    // niimbluelib re-reads the tag on connect, after printing and when the lid / roll changes.
-    client.on("rfidinfofetched", (e) => this.set({ roll: rollFromRfid(e.info) }));
     client.on("printerinfofetched", () => {
       const meta = client.getModelMetadata();
       this.set({
@@ -154,41 +196,144 @@ export class PrinterConnection extends ChunkedPrinter {
     if (!this.client || !this.state.connected) throw new Error("Printer not connected");
   }
 
-  /** One niimbluelib print task per chunk; progress per label from "printprogress". */
-  protected async printChunk(chunk: PrintJob[], opts: PrintRunOptions, report: (n: number) => void, control: RunControl, setCurrent: (name: string) => void) {
+  /**
+   * Nothing but the print job talks to the printer during a run: no heartbeat
+   * (after a few missed replies niimbluelib disconnects by itself) and no tag
+   * read after each label.
+   */
+  protected beginRun() {
     const client = this.client;
-    if (!client) throw new Error("Printer not connected");
+    this.unclosed = null;
+    if (!client) return;
+    const maxFails = client.getHeartbeatMaxFails();
+    const fetchRfid = client.isFetchRfidOnPrintEnd();
+    client.stopHeartbeat();
+    client.setHeartbeatMaxFails(Infinity); // a ping already under way may still fail (0 would disconnect at once)
+    client.setFetchRfidOnPrintEnd(false);
+    this.restore = async () => {
+      client.setHeartbeatMaxFails(maxFails);
+      client.setFetchRfidOnPrintEnd(fetchRfid);
+      const live = () => this.client === client && this.state.connected;
+      // One tag read for the whole run ("rfidinfofetched" updates the roll), unless the printer stopped answering.
+      if (live() && this.unclosed === null) await within(client.fetchRfidInfo(), ROLL_LIMIT_MS);
+      // isHeartbeatStarted() is inverted in niimbluelib 0.49.1; auto-start is what started it on connect.
+      if (live() && client.getHeartbeatAutoStart()) client.startHeartbeat();
+    };
+  }
+
+  protected async endRun() {
+    const restore = this.restore;
+    this.restore = null;
+    await restore?.();
+  }
+
+  /**
+   * One copy of a label as one niimbluelib print task (one page, quantity 1):
+   * init, send the page, wait until it is printed, end. Returns once the
+   * printer has closed the task, so the next label never overlaps it.
+   */
+  protected async printChunk([job]: PrintJob[], opts: PrintRunOptions, report: (n: number) => void, control: RunControl, setCurrent: (name: string) => void) {
+    const { name } = job;
+    const qty = 1; // the N1 prints a single copy of a page sent with a higher quantity
+    const client = this.client;
+    setCurrent(name);
+    if (!client || !this.state.connected) throw new Error(`The printer disconnected before "${name}" was sent. Reconnect, then continue.`);
+    if (this.unclosed !== null) throw new Error(`The printer did not finish its job for "${this.unclosed}", so "${name}" was not sent. Check the printer, then continue.`);
+
     const taskName = (opts.printTask as PrintTaskName | undefined) ?? client.getPrintTaskType() ?? "B1";
     const labelType = (opts.labelType ?? LabelType.WithGaps) as LabelType;
-    const n = countLabels(chunk);
-    const task = client.protocol.newPrintTask(taskName, { totalPages: n, density: opts.density, labelType, statusPollIntervalMs: 100, statusTimeoutMs: 8_000 });
-    const onProgress = (e: PrintProgressEvent) => report(Math.min(n, pagesDone(e)));
+    const task = client.protocol.newPrintTask(taskName, { totalPages: qty, density: opts.density, labelType, statusPollIntervalMs: POLL_MS, statusTimeoutMs: STALL_LIMIT_MS });
+
+    // Rejects when the link drops or nothing has moved for STALL_LIMIT_MS.
+    const stalled = () => new Error(`The printer stopped responding while printing "${name}". Check the label, then continue.`);
+    const lost = () => new Error(`The printer disconnected while printing "${name}". Check the label, reconnect, then continue.`);
+    let fail!: (e: Error) => void;
+    const broken = new Promise<never>((_, reject) => (fail = reject));
+    broken.catch(() => {});
+    const onDisconnect = () => fail(lost());
+    let stallTimer: ReturnType<typeof setTimeout> | undefined;
+    const moved = () => {
+      clearTimeout(stallTimer);
+      stallTimer = setTimeout(() => fail(stalled()), STALL_LIMIT_MS);
+    };
+    let last = "";
+    const onProgress = (e: Progress) => {
+      if (e.page > qty) return; // not about this task
+      report(pagesDone(e));
+      const now = [e.page, e.pagePrintProgress, e.pageFeedProgress].join();
+      if (now !== last) moved();
+      last = now;
+    };
+
+    // One status request at a time: niimbluelib's own poll doesn't wait for the previous reply.
+    let over = false;
+    let pollTimer: ReturnType<typeof setTimeout> | undefined;
+    const pollStatus = async () => {
+      while (!over) {
+        try {
+          const status = await client.protocol.getPrintStatus();
+          if (over) return;
+          onProgress(status);
+          if (status.page === qty) return;
+        } catch (e) {
+          // A missed reply is fine until the stall limit; an error the printer reports is not.
+          if (over || e instanceof PrintError || !client.isConnected()) throw e;
+        }
+        await new Promise<void>((r) => (pollTimer = setTimeout(r, POLL_MS)));
+      }
+    };
+    const finished = async () => {
+      if (STATUS_POLLED.has(taskName)) return pollStatus();
+      await task.waitForPageFinished();
+      await task.waitForFinished();
+    };
+
+    let confirmed = false;
+    client.on("disconnect", onDisconnect);
     client.on("printprogress", onProgress);
+    client.on("printpacketprogress", moved);
     try {
-      await task.printInit();
-      for (const job of chunk) {
-        if (control.cancelled) break;
-        setCurrent(job.name);
-        const page = ImageEncoder.encodeCanvas(job.canvas, PageColorType.SingleColor, opts.direction);
-        control.sentInChunk += job.qty;
-        await task.printPage(page, job.qty);
-        await task.waitForPageFinished();
-      }
-      if (!control.cancelled) {
-        const finished = task.waitForFinished();
-        finished.catch(() => {}); // may reject after a cancel
-        await untilAborted(finished, control.signal);
-        report(n);
-      }
+      moved();
+      await Promise.race([task.printInit(), broken]);
+      if (control.cancelled) return;
+      const page = ImageEncoder.encodeCanvas(job.canvas, PageColorType.SingleColor, opts.direction);
+      moved();
+      control.sentInChunk = qty;
+      await Promise.race([task.printPage(page, qty), broken]);
+      if (control.cancelled) return;
+      moved();
+      client.protocol.setPacketTimeout(REPLY_LIMIT_MS);
+      await untilAborted(Promise.race([finished(), broken]), control.signal);
+      report(qty);
+      confirmed = true;
+    } catch (e) {
+      if (!this.state.connected || !client.isConnected() || /disconnected/i.test(String(e))) throw lost();
+      if (/^Timeout/.test((e as Error)?.message)) throw stalled();
+      throw e;
     } finally {
+      over = true;
+      clearTimeout(stallTimer);
+      clearTimeout(pollTimer);
+      client.off("disconnect", onDisconnect);
       client.off("printprogress", onProgress);
-      if (control.cancelled) client.protocol.cancelStatusPoll();
-      try {
-        await task.printEnd();
-      } catch {
-        /* ignore */
-      }
+      client.off("printpacketprogress", moved);
+      client.protocol.cancelStatusPoll();
+      // B21_V1 is finished by a successful PrintEnd, so there is nothing left to end.
+      const closed = (confirmed && taskName === "B21_V1") || (await this.closeTask(task, confirmed || control.cancelled ? CLOSE_LIMIT_MS : FAILED_CLOSE_LIMIT_MS));
+      client.protocol.setDefaultPacketTimeout();
+      // Never an error here: this label is already settled. Only the next one must not start.
+      if (!closed) this.unclosed = name;
     }
+  }
+
+  /** End a print task. The printer refuses (false) while it is still busy with it, so ask again for up to `limit` ms. */
+  private async closeTask(task: { printEnd(): Promise<boolean> }, limit: number) {
+    const until = Date.now() + limit;
+    while (this.state.connected && Date.now() < until) {
+      if (await within(task.printEnd().catch(() => false), until - Date.now())) return true;
+      await new Promise((r) => setTimeout(r, POLL_MS));
+    }
+    return false;
   }
 }
 

@@ -27,6 +27,7 @@ const StationsPage = lazy(() => import("./features/kiosk/StationsPage"));
 const AutomationPage = lazy(() => import("./features/automation/AutomationPage"));
 const Workspace = lazy(() => import("./features/labels/Workspace").then((m) => ({ default: m.Workspace })));
 const QuickPrint = lazy(() => import("./features/quick/QuickPrint").then((m) => ({ default: m.QuickPrint })));
+const OneOffPage = lazy(() => import("./features/one-off/OneOffPage").then((m) => ({ default: m.OneOffPage })));
 const TemplatesPage = lazy(() => import("./features/templates/TemplatesPage").then((m) => ({ default: m.TemplatesPage })));
 const EditorPage = lazy(() => import("./features/editor/EditorPage").then((m) => ({ default: m.EditorPage })));
 const DataPage = lazy(() => import("./features/data/DataPage").then((m) => ({ default: m.DataPage })));
@@ -41,6 +42,7 @@ const LabelPage = lazy(() => import("./features/label-page/LabelPage").then((m) 
 const SCREENS: ScreenRoute[] = [
   { pattern: "/", render: () => <Workspace /> },
   { pattern: "/quick", render: () => <QuickPrint /> },
+  { pattern: "/one-off", render: () => <OneOffPage /> },
   { pattern: "/templates", render: () => <TemplatesPage /> },
   { pattern: "/templates/[id]", render: () => <EditorPage /> },
   { pattern: "/components/[id]", render: () => <EditorPage kind="component" /> },

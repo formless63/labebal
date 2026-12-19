@@ -36,15 +36,8 @@ export function EditorToolbar({ status, labels }: { status: SaveStatus; labels: 
   const t = useEditor((s) => s.template)!;
   const mode = useEditor((s) => s.mode);
   const isComponent = mode.kind === "component";
-  const canUndo = useEditor((s) => s.past.length > 0);
-  const canRedo = useEditor((s) => s.future.length > 0);
   const sampleId = useEditor((s) => s.sampleLabelId);
-  // Re-render when the selection changes so align buttons enable/disable.
-  useEditor((s) => s.selection);
-  useEditor((s) => s.revision);
   const view = useEditorView();
-  const align = canAlign();
-  const distribute = canDistribute();
 
   return (
     <div className="flex flex-wrap items-center gap-1.5 border-b bg-card px-2 py-1.5">
@@ -71,12 +64,7 @@ export function EditorToolbar({ status, labels }: { status: SaveStatus; labels: 
       <SaveIndicator status={status} />
       <Separator orientation="vertical" className="mx-1 h-5" />
 
-      <IconBtn tip="Undo (Ctrl+Z)" disabled={!canUndo} onClick={() => useEditor.getState().undo()}>
-        <IconArrowBackUp />
-      </IconBtn>
-      <IconBtn tip="Redo (Ctrl+Shift+Z)" disabled={!canRedo} onClick={() => useEditor.getState().redo()}>
-        <IconArrowForwardUp />
-      </IconBtn>
+      <UndoRedo />
       <Separator orientation="vertical" className="mx-1 h-5" />
 
       <Tip tip="Label size shown on the canvas">
@@ -110,40 +98,10 @@ export function EditorToolbar({ status, labels }: { status: SaveStatus; labels: 
           </Select>
         </div>
       </Tip>
-      <IconBtn tip={view.showGrid ? "Hide dot grid" : "Show dot grid (when zoomed in)"} active={view.showGrid} onClick={() => view.set({ showGrid: !view.showGrid })}>
-        <IconGridDots />
-      </IconBtn>
-      <IconBtn tip={view.snap ? "Snapping on (hold Alt to move freely)" : "Snapping off"} active={view.snap} onClick={() => view.set({ snap: !view.snap })}>
-        <IconMagnet />
-      </IconBtn>
+      <ViewToggles />
       <Separator orientation="vertical" className="mx-1 h-5" />
 
-      <div className="flex items-center" aria-label="Align">
-        <IconBtn tip="Align left edges (one element: to its group)" disabled={!align} onClick={() => alignSelection("left")}>
-          <IconLayoutAlignLeft />
-        </IconBtn>
-        <IconBtn tip="Center horizontally" disabled={!align} onClick={() => alignSelection("hcenter")}>
-          <IconLayoutAlignCenter />
-        </IconBtn>
-        <IconBtn tip="Align right edges" disabled={!align} onClick={() => alignSelection("right")}>
-          <IconLayoutAlignRight />
-        </IconBtn>
-        <IconBtn tip="Align top edges" disabled={!align} onClick={() => alignSelection("top")}>
-          <IconLayoutAlignTop />
-        </IconBtn>
-        <IconBtn tip="Center vertically" disabled={!align} onClick={() => alignSelection("vcenter")}>
-          <IconLayoutAlignMiddle />
-        </IconBtn>
-        <IconBtn tip="Align bottom edges" disabled={!align} onClick={() => alignSelection("bottom")}>
-          <IconLayoutAlignBottom />
-        </IconBtn>
-        <IconBtn tip="Space evenly left to right (3 or more)" disabled={!distribute} onClick={() => distributeSelection("h")}>
-          <IconLayoutDistributeHorizontal />
-        </IconBtn>
-        <IconBtn tip="Space evenly top to bottom (3 or more)" disabled={!distribute} onClick={() => distributeSelection("v")}>
-          <IconLayoutDistributeVertical />
-        </IconBtn>
-      </div>
+      <AlignButtons />
 
       <span className="flex-1" />
       <IconBtn tip="Keyboard and mouse help (?)" onClick={openShortcuts}>
@@ -170,6 +128,71 @@ export function EditorToolbar({ status, labels }: { status: SaveStatus; labels: 
           </Select>
         </div>
       </Tip>}
+    </div>
+  );
+}
+
+export function UndoRedo({ className }: { className?: string }) {
+  const canUndo = useEditor((s) => s.past.length > 0);
+  const canRedo = useEditor((s) => s.future.length > 0);
+  return (
+    <>
+      <IconBtn tip="Undo (Ctrl+Z)" className={className} disabled={!canUndo} onClick={() => useEditor.getState().undo()}>
+        <IconArrowBackUp />
+      </IconBtn>
+      <IconBtn tip="Redo (Ctrl+Shift+Z)" className={className} disabled={!canRedo} onClick={() => useEditor.getState().redo()}>
+        <IconArrowForwardUp />
+      </IconBtn>
+    </>
+  );
+}
+
+export function ViewToggles() {
+  const view = useEditorView();
+  return (
+    <>
+      <IconBtn tip={view.showGrid ? "Hide dot grid" : "Show dot grid (when zoomed in)"} active={view.showGrid} onClick={() => view.set({ showGrid: !view.showGrid })}>
+        <IconGridDots />
+      </IconBtn>
+      <IconBtn tip={view.snap ? "Snapping on (hold Alt to move freely)" : "Snapping off"} active={view.snap} onClick={() => view.set({ snap: !view.snap })}>
+        <IconMagnet />
+      </IconBtn>
+    </>
+  );
+}
+
+export function AlignButtons() {
+  // Re-render when the selection changes so the buttons enable/disable.
+  useEditor((s) => s.selection);
+  useEditor((s) => s.revision);
+  const align = canAlign();
+  const distribute = canDistribute();
+  return (
+    <div className="flex items-center" aria-label="Align">
+      <IconBtn tip="Align left edges (one element: to its group)" disabled={!align} onClick={() => alignSelection("left")}>
+        <IconLayoutAlignLeft />
+      </IconBtn>
+      <IconBtn tip="Center horizontally" disabled={!align} onClick={() => alignSelection("hcenter")}>
+        <IconLayoutAlignCenter />
+      </IconBtn>
+      <IconBtn tip="Align right edges" disabled={!align} onClick={() => alignSelection("right")}>
+        <IconLayoutAlignRight />
+      </IconBtn>
+      <IconBtn tip="Align top edges" disabled={!align} onClick={() => alignSelection("top")}>
+        <IconLayoutAlignTop />
+      </IconBtn>
+      <IconBtn tip="Center vertically" disabled={!align} onClick={() => alignSelection("vcenter")}>
+        <IconLayoutAlignMiddle />
+      </IconBtn>
+      <IconBtn tip="Align bottom edges" disabled={!align} onClick={() => alignSelection("bottom")}>
+        <IconLayoutAlignBottom />
+      </IconBtn>
+      <IconBtn tip="Space evenly left to right (3 or more)" disabled={!distribute} onClick={() => distributeSelection("h")}>
+        <IconLayoutDistributeHorizontal />
+      </IconBtn>
+      <IconBtn tip="Space evenly top to bottom (3 or more)" disabled={!distribute} onClick={() => distributeSelection("v")}>
+        <IconLayoutDistributeVertical />
+      </IconBtn>
     </div>
   );
 }

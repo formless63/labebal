@@ -91,7 +91,10 @@ verify the JSON download, then **Reopen saved** to compare with the saved versio
 - **Icons**: several thousand from open icon sets, plus your own SVGs. Type a
   word to search.
 - **Pictures**: dithered for one-colour printing, with several styles to choose.
-- **Fonts**: upload your own. Pixel fonts are detected and kept crisp.
+- **Fonts**: upload your own. Pixel fonts are detected and kept crisp: they
+  grow in whole steps (each font pixel 1, 2, 3... dots). To let one fill its
+  box between steps, turn on **In-between pixel sizes** on the text; some
+  pixels then print a dot wider than others.
 
 ## Share designs
 

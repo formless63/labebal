@@ -174,13 +174,23 @@ function textChecks(it: LaidOut, f: NodeFacts, add: Add) {
           : `Text too small to read at this size (letters are only ${Math.max(1, Math.round(tf.capDots))} dots tall).`,
       fix: "Make the box bigger or shorten the text.",
     });
-  else if (tf.usedPt < tf.requestedPt * SHRUNK)
-    add(it, {
-      rule: "text-shrunk",
-      severity: "info",
-      message: `Text shrunk to ${fmt(tf.usedPt, 1)} pt (of ${fmt(tf.requestedPt, 1)} pt) to fit.`,
-      fix: "Make the box bigger or shorten the text to keep it larger.",
-    });
+  else if (tf.usedPt < tf.requestedPt * SHRUNK) {
+    // Pixel fonts at whole scales step in sizes: say what the next step needs.
+    const next = tf.pixelNext;
+    add(it, next
+      ? {
+          rule: "text-shrunk",
+          severity: "info",
+          message: `Text shrunk to ${fmt(tf.usedPt, 1)} pt (of ${fmt(tf.requestedPt, 1)} pt): the next pixel size (${fmt(next.pt, 1)} pt) needs ${next.needDots} dots ${next.axis}, the box is ${next.boxDots}.`,
+          fix: `Make the box ${next.axis === "across" ? "wider" : "taller"} or shorten the text, or turn on "In-between pixel sizes" to fill the box.`,
+        }
+      : {
+          rule: "text-shrunk",
+          severity: "info",
+          message: `Text shrunk to ${fmt(tf.usedPt, 1)} pt (of ${fmt(tf.requestedPt, 1)} pt) to fit.`,
+          fix: "Make the box bigger or shorten the text to keep it larger.",
+        });
+  }
   if (tf.overflow)
     add(it, {
       rule: "text-overflow",

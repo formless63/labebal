@@ -35,9 +35,10 @@ interface Step {
 /**
  * What the editor is editing: a template, or a library component (its tree
  * shown as a template; saved back to the component). `from` = the template
- * to go back to.
+ * to go back to. A one-off (features/one-off) exists only in this store: it is
+ * never autosaved, and nothing in the library can refer to it.
  */
-export type EditorMode = { kind: "template" } | { kind: "component"; id: string; from?: string };
+export type EditorMode = { kind: "template" } | { kind: "component"; id: string; from?: string } | { kind: "one-off" };
 
 interface EditorState {
   template: Template | null;
@@ -61,6 +62,8 @@ interface EditorState {
   tab: InspectorTab;
 
   load: (t: Template, mode?: EditorMode) => void;
+  /** Forget the document (its page closed and nothing else may pick it up). */
+  unload: () => void;
   /** Apply an edit. Same `key` within a short window = one undo step. `effect` is undone / redone with it. */
   commit: (fn: (t: Template) => Template, key?: string, effect?: SideEffect) => void;
   undo: () => void;
@@ -93,6 +96,8 @@ export const useEditor = create<EditorState>()((set, get) => ({
 
   load: (t, mode = { kind: "template" }) =>
     set({ template: t, mode, past: [], future: [], lastKey: null, lastAt: 0, revision: 0, selection: [], hoverId: null, variantId: null, sampleLabelId: null, guides: [], tab: "element" }),
+
+  unload: () => set({ template: null, mode: { kind: "template" }, past: [], future: [], lastKey: null, revision: 0, selection: [], hoverId: null, variantId: null, sampleLabelId: null, guides: [] }),
 
   commit: (fn, key, effect) => {
     const { template, past, lastKey, lastAt } = get();
@@ -183,6 +188,12 @@ export function updateProps(id: string, patch: Partial<LabelNode> | Record<strin
   const { commit, variantId } = useEditor.getState();
   commit((t) => writeProps(t, id, patch, variantId), key ?? `props:${id}:${Object.keys(patch).join(",")}`);
 }
+
+/** Id a component's editor can link back to (a one-off has no page to come back to). */
+export const editorReturnId = () => {
+  const { mode, template } = useEditor.getState();
+  return mode.kind === "one-off" ? undefined : template?.id;
+};
 
 /** View preferences, remembered per browser. */
 interface ViewState {

@@ -9,6 +9,7 @@ import { Button } from "../../components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "../../components/ui/popover";
 import { assetUrl } from "@labebal/core";
 import { apiRoot } from "../../lib/base";
+import { useCan } from "../auth/me-client";
 
 interface AssetInfo {
   id: string;
@@ -20,7 +21,8 @@ interface AssetInfo {
 
 const ASSETS_KEY = ["assets", "image"] as const;
 
-export function ImagePicker({ value, onChange }: { value: string; onChange: (src: string) => void }) {
+export function ImagePicker({ value, onChange, className }: { value: string; onChange: (src: string) => void; className?: string }) {
+  const canUpload = useCan("editor");
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -59,7 +61,7 @@ export function ImagePicker({ value, onChange }: { value: string; onChange: (src
     <div className="space-y-1.5">
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
-          <Button variant="outline" size="sm" className="w-full justify-start gap-2 overflow-hidden">
+          <Button variant="outline" size="sm" className={cn("w-full justify-start gap-2 overflow-hidden", className)}>
             {value && !value.includes("{{") ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img src={assetUrl(value)} alt="" className="size-5 rounded-sm object-contain" />
@@ -72,7 +74,7 @@ export function ImagePicker({ value, onChange }: { value: string; onChange: (src
         <PopoverContent className="w-80 space-y-2" align="start">
           <div className="flex items-center justify-between">
             <span className="text-sm font-medium">Pictures</span>
-            <Button size="sm" variant="outline" disabled={busy} onClick={() => fileRef.current?.click()}>
+            <Button size="sm" variant="outline" disabled={busy || !canUpload} title={canUpload ? undefined : "Uploading needs the editor role"} onClick={() => fileRef.current?.click()}>
               {busy ? <IconLoader2 className="animate-spin" /> : <IconPhotoUp />} Upload
             </Button>
             <input

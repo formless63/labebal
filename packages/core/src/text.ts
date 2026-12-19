@@ -4,7 +4,7 @@
  * Pixel fonts take a bitmap path (rasterise at native size, scale up
  * nearest-neighbour), other fonts are drawn as vectors and thresholded later.
  */
-import { fittingPixelScale, pixelFont, wholePixelScale, type PixelFont } from "./fonts";
+import { anyPixelScale, fittingPixelScale, inBetweenPixels, pixelFont, snapPixelScale, wholePixelScale, type PixelFont } from "./fonts";
 import type { TextMeasurer } from "./layout";
 import type { TextNode } from "./schema";
 import { createCanvas } from "./canvas";
@@ -76,11 +76,66 @@ export function rasterize(s: string, family: string, pf: PixelFont): Raster {
 
 const inkW = (r: Raster) => (r.empty ? r.advance : r.right - r.left);
 
-/** Layout of a block of pixel-font text in font pixels. */
-function pixelBlock(lines: string[], family: string, pf: PixelFont, justify: boolean) {
+/** Which raster pixels are ink (row-major, canvas size), read once per raster. */
+const masks = new WeakMap<Raster, Uint8Array>();
+function inkMask(r: Raster) {
+  let m = masks.get(r);
+  if (m) return m;
+  const { width, height } = r.canvas;
+  const d = r.canvas.getContext("2d", { willReadFrequently: true })!.getImageData(0, 0, width, height).data;
+  m = new Uint8Array(width * height);
+  for (let i = 0; i < m.length; i++) m[i] = d[i * 4 + 3] >= 128 ? 1 : 0;
+  masks.set(r, m);
+  return m;
+}
+
+/**
+ * Draw columns [c0, c1) of a pixel-font raster scaled by `s` dots per font
+ * pixel, raster column c0 / row 0 at dot position (x0, y0) (unrounded).
+ *
+ * Whole scales (and scales below 1) are one nearest-neighbour drawImage. An
+ * in-between scale draws every font pixel as a block whose edges are
+ * round(x0 + j * s) and round(y0 + i * s): every edge comes from the same
+ * origin, so neighbouring font pixels never leave a gap or overlap, and some
+ * of them are one dot wider than others. The caller sets the paint
+ * (fillStyle = `color`, composite op).
+ */
+export function blitPixels(ctx: Ctx, r: Raster, x0: number, y0: number, s: number, color: string, c0 = 0, c1 = r.canvas.width) {
+  const H = r.canvas.height;
+  if (Number.isInteger(s) || s < 1) {
+    ctx.drawImage(tint(r.canvas, color), c0, 0, c1 - c0, H, Math.round(x0), Math.round(y0), Math.round((c1 - c0) * s), Math.round(H * s));
+    return;
+  }
+  const m = inkMask(r);
+  const W = r.canvas.width;
+  const X = (j: number) => Math.round(x0 + (j - c0) * s);
+  ctx.fillStyle = color;
+  for (let i = 0; i < H; i++) {
+    const row = i * W;
+    let yTop: number | undefined, yH = 0;
+    for (let j = c0; j < c1; j++) {
+      if (!m[row + j]) continue;
+      let e = j + 1;
+      while (e < c1 && m[row + e]) e++;
+      if (yTop === undefined) {
+        yTop = Math.round(y0 + i * s);
+        yH = Math.round(y0 + (i + 1) * s) - yTop;
+      }
+      ctx.fillRect(X(j), yTop, X(e) - X(j), yH);
+      j = e;
+    }
+  }
+}
+
+/**
+ * Layout of a block of pixel-font text in font pixels. `perChar` (justified or
+ * letter-spaced text): lines are drawn letter by letter, so their width is the
+ * sum of the letters' ink widths (gaps between letters are added by the caller).
+ */
+function pixelBlock(lines: string[], family: string, pf: PixelFont, perChar: boolean) {
   const rows = lines.map((line) => ({
     whole: rasterize(line, family, pf),
-    chars: justify && line.length > 1 ? [...line].map((ch) => rasterize(ch, family, pf)) : null,
+    chars: perChar && [...line].length > 1 ? [...line].map((ch) => rasterize(ch, family, pf)) : null,
   }));
   let top = Infinity, bottom = -Infinity, width = 0;
   rows.forEach(({ whole, chars }, i) => {
@@ -88,7 +143,7 @@ function pixelBlock(lines: string[], family: string, pf: PixelFont, justify: boo
       top = Math.min(top, i * pf.linePx + whole.top);
       bottom = Math.max(bottom, i * pf.linePx + whole.bottom);
     }
-    width = Math.max(width, chars ? chars.reduce((a, c) => a + inkW(c), 0) : whole.empty ? 0 : inkW(whole));
+    width = Math.max(width, whole.empty ? 0 : chars ? chars.reduce((a, c) => a + inkW(c), 0) : inkW(whole));
   });
   if (top === Infinity) return { rows, top: 0, height: 0, width: 0 };
   return { rows, top, height: bottom - top, width };
@@ -115,9 +170,10 @@ function vectorMetrics(ctx: Ctx, n: TextNode, lines: string[], px: number, lette
 /**
  * Canvas-backed measurer for the layout engine.
  *
- * With `dpmm` (the render's dots per mm) pixel fonts are measured at the whole
- * dots-per-font-pixel scale they will be drawn at, so boxes hugging them fit the
- * drawn text. Without it sizes are continuous (resolution independent).
+ * With `dpmm` (the render's dots per mm) pixel fonts are measured at the
+ * dots-per-font-pixel scale they will be drawn at (whole, unless the text allows
+ * in-between sizes), so boxes hugging them fit the drawn text. Without it sizes
+ * are continuous (resolution independent).
  */
 export class CanvasMeasurer implements TextMeasurer {
   private ctx = makeCanvas(1, 1).getContext("2d")!;
@@ -131,7 +187,8 @@ export class CanvasMeasurer implements TextMeasurer {
 
   pixelStepPt(n: TextNode) {
     const pf = pixelFont(n.font);
-    return pf && this.dpmm ? pf.pxPerEm / (PT_TO_MM * this.dpmm) : undefined;
+    // In-between sizes: nothing to snap to.
+    return pf && this.dpmm && !inBetweenPixels(n) ? pf.pxPerEm / (PT_TO_MM * this.dpmm) : undefined;
   }
 
   measure(n: TextNode, text: string, sizePt: number) {
@@ -139,8 +196,8 @@ export class CanvasMeasurer implements TextMeasurer {
     const sizeMm = sizePt * PT_TO_MM;
     const pf = pixelFont(n.font);
     if (pf) {
-      const b = pixelBlock(lines, n.font, pf, n.align === "justify");
-      const k = this.dpmm ? wholePixelScale((sizeMm * this.dpmm) / pf.pxPerEm) / this.dpmm : sizeMm / pf.pxPerEm;
+      const b = pixelBlock(lines, n.font, pf, n.align === "justify" || !!n.letterSpacing);
+      const k = this.dpmm ? snapPixelScale((sizeMm * this.dpmm) / pf.pxPerEm, inBetweenPixels(n), Math.max(b.width, b.height)) / this.dpmm : sizeMm / pf.pxPerEm;
       // Justified pixel text needs a dot between letters when drawn (see drawPixel).
       const gaps = n.align === "justify" ? (this.dpmm ? maxChars(lines) / this.dpmm : 0) : (n.letterSpacing ?? 0) * maxChars(lines);
       return { w: b.width * k + gaps, h: b.height * k };
@@ -185,6 +242,11 @@ export interface TextFacts {
   capDots: number;
   /** Pixel fonts: printer dots per font pixel (below 1 drops pixels). */
   pixelScale?: number;
+  /**
+   * Pixel fonts at whole scales, shrunk because the next whole scale doesn't
+   * fit: that size (pt) and what it needs (dots, across or tall) vs the box.
+   */
+  pixelNext?: { pt: number; needDots: number; boxDots: number; axis: "across" | "tall" };
   /** Drawn text is larger than its box (minimum size or "never resize" reached). */
   overflow: boolean;
 }
@@ -226,11 +288,14 @@ function drawPixel(
   runW: number, runH: number, dpmm: number, pf: PixelFont, color: string, letterPx: number, facts?: TextFacts,
 ) {
   const justify = n.align === "justify";
-  const block = pixelBlock(lines, n.font, pf, justify);
+  const block = pixelBlock(lines, n.font, pf, justify || !!letterPx);
   if (!block.height) return sizePt;
   // Scales are printer dots per font pixel, whole numbers wherever possible:
   // every font pixel becomes the same k x k block of dots, so strokes keep
-  // their weight and the text looks like the font at every label size.
+  // their weight and the text looks like the font at every label size. With
+  // in-between sizes on (pixelScaling "any") the scale is the one that fits.
+  const any = inBetweenPixels(n);
+  const span = Math.max(block.width, block.height);
   const desired = (sizePt * PT_TO_MM * dpmm) / pf.pxPerEm;
   // Justified letters need about a dot between them, so a scale whose letters
   // would overlap is not picked.
@@ -239,50 +304,62 @@ function drawPixel(
   // measured at scale k can come out a dot short of k * size.
   const fitN = Math.min((runW - extra + 1) / block.width, (runH + 1) / block.height);
   const minN = (minPt * PT_TO_MM * dpmm) / pf.pxPerEm;
-  const want = wholePixelScale(desired);
-  const room = fittingPixelScale(fitN);
+  let want: number, room: number;
+  if (any) {
+    want = anyPixelScale(desired, span);
+    // The exact fit. Within the dot of slack, the wanted size or a whole scale
+    // (even strokes) is kept rather than shaving a dot off.
+    const exact = Math.min((runW - extra) / block.width, runH / block.height);
+    const whole = fittingPixelScale(fitN);
+    const slack = [want <= fitN ? want : 0, whole >= 1 ? whole : 0].filter((k) => k > exact);
+    room = anyPixelScale(slack.length ? Math.max(...slack) : exact, span);
+  } else {
+    want = wholePixelScale(desired);
+    room = fittingPixelScale(fitN);
+  }
   let s = fit === "fixed" ? want : fit === "fill" ? room : Math.min(want, room);
   // The minimum size wins over fitting (the text overflows instead).
-  if (fit !== "fixed" && minN > s) s = Math.max(s, Math.min(minN >= 1 ? Math.ceil(minN - 1e-6) : minN, want));
+  if (fit !== "fixed" && minN > s) s = Math.max(s, Math.min(any || minN < 1 ? minN : Math.ceil(minN - 1e-6), want));
 
   ctx.imageSmoothingEnabled = false;
   const h = block.height * s;
   const top = n.valign === "top" ? -runH / 2 : n.valign === "bottom" ? runH / 2 - h : -h / 2;
-  const tinted = (r: Raster) => tint(r.canvas, color);
-  const blit = (r: Raster, x: number, line: number) => {
-    const y = top + (line * pf.linePx - r.base - block.top) * s;
-    const w = inkW(r);
-    ctx.drawImage(tinted(r), r.left, 0, w, r.canvas.height, Math.round(x), Math.round(y), Math.round(w * s), Math.round(r.canvas.height * s));
-  };
+  // Letter r's ink starts at dot x (unrounded); all letters of a line share the same rows.
+  const blit = (r: Raster, x: number, line: number) =>
+    blitPixels(ctx, r, x, top + (line * pf.linePx - r.base - block.top) * s, s, color, r.left, r.left + inkW(r));
+  const lineX = (w: number) => (n.align === "left" ? -runW / 2 : n.align === "right" ? runW / 2 - w : -w / 2);
 
   block.rows.forEach(({ whole, chars }, i) => {
+    if (whole.empty) return;
     if (chars) {
-      const widths = chars.map((c) => inkW(c) * s);
-      const gap = (runW - widths.reduce((a, w) => a + w, 0)) / (chars.length - 1);
-      let x = -runW / 2;
-      chars.forEach((c, ci) => {
-        if (!c.empty) blit(c, x, i);
-        x += widths[ci] + gap;
-      });
-    } else if (letterPx && !whole.empty) {
-      const chars = [...lines[i]].map((ch) => rasterize(ch, n.font, pf));
-      const total = chars.reduce((a, c) => a + inkW(c) * s, 0) + letterPx * (chars.length - 1);
-      let x = n.align === "left" ? -runW / 2 : n.align === "right" ? runW / 2 - total : -total / 2;
+      // Letter by letter: letter k starts at x0 + (ink widths before it) * s + k * gap.
+      const ink = chars.reduce((a, c) => a + inkW(c), 0);
+      const gap = justify ? (runW - ink * s) / (chars.length - 1) : letterPx;
+      let x = justify ? -runW / 2 : lineX(ink * s + gap * (chars.length - 1));
       chars.forEach((c) => {
         if (!c.empty) blit(c, x, i);
-        x += inkW(c) * s + letterPx;
+        x += inkW(c) * s + gap;
       });
-    } else if (!whole.empty) {
-      const w = inkW(whole) * s;
-      const x = n.align === "left" ? -runW / 2 : n.align === "right" ? runW / 2 - w : -w / 2;
-      blit(whole, x, i);
-    }
+    } else blit(whole, lineX(inkW(whole) * s), i);
   });
   if (facts) {
     const cap = rasterize("H", n.font, pf);
     facts.capDots = (cap.empty ? block.height * 0.7 : -cap.top) * s;
     facts.pixelScale = s;
     facts.overflow = block.width * s + extra > runW + 1 || block.height * s > runH + 1;
+    // Whole scales only: say what the next size up would need when the box is what held it back.
+    if (!any && fit !== "fixed" && s >= 1 && s === room && s < want) {
+      const next = s + 1;
+      const needW = block.width * next + extra, needH = block.height * next;
+      const across = needW > runW + 1;
+      if (across || needH > runH + 1)
+        facts.pixelNext = {
+          pt: (next * pf.pxPerEm) / dpmm / PT_TO_MM,
+          needDots: Math.ceil((across ? needW : needH) - 1e-6),
+          boxDots: Math.round(across ? runW : runH),
+          axis: across ? "across" : "tall",
+        };
+    }
   }
   return (s * pf.pxPerEm) / dpmm / PT_TO_MM;
 }

@@ -11,9 +11,8 @@ import {
   IconBluetoothOff,
   IconCheck,
   IconHistory,
-  IconMinus,
   IconPackages,
-  IconPlus,
+  IconPencilPlus,
   IconPrinter,
   IconSearch,
   IconTag,
@@ -40,7 +39,9 @@ import { useLabelStore } from "../labels/store";
 import { useRuns, type Run } from "../runs/api";
 import { useOnline } from "../pwa/PwaSetup";
 import { apiRoot } from "../../lib/base";
-import { useRouter, useSearchParams } from "../../lib/router";
+import { Link, useRouter, useSearchParams } from "../../lib/router";
+import { snapshotJob, useSnapshot } from "../history/reprint";
+import { CopiesStepper } from "./CopiesStepper";
 
 type Tab = "labels" | "runs" | "recent";
 
@@ -60,6 +61,7 @@ export function QuickPrint() {
   const params = useSearchParams();
   const router = useRouter();
   const phone = useLocal("phone");
+  const canPrint = useCan("printer");
   const [tab, choose] = useState<Tab>("labels");
   // Boards moved to their own page: keep old /quick?board=<id> links working.
   const oldBoard = params.get("board");
@@ -79,6 +81,13 @@ export function QuickPrint() {
           </label>
           {lib && <PrinterCard lib={lib} selected={!!pick} />}
           {lib && <StoppedRuns lib={lib} />}
+          {canPrint && (
+            <Button asChild variant="outline" size="lg" className="h-12 w-full text-base" title="Write and print a label that isn't in the library">
+              <Link href="/one-off">
+                <IconPencilPlus className="size-5" /> New one-off
+              </Link>
+            </Button>
+          )}
           <div role="tablist" aria-label="What to print" className="grid grid-cols-3 gap-2">
             {(
               [
@@ -270,18 +279,26 @@ function PrintBar({ lib, pick, copies, setCopies, onClear }: { lib: Library; pic
   const p = usePrinter();
   const online = useOnline();
   const items = useMemo(() => itemsFor(lib, pick, copies), [lib, pick, copies]);
-  const status = useReadiness(lib, items.map((i) => i.label));
   const missing = pick.kind === "label" ? !lib.labels.some((l) => l.id === pick.label.id) :
     (pick.kind === "run" ? pick.run : pick.job).items.filter((i) => i.qty > 0).length !== items.length;
-  const total = items.reduce((a, i) => a + i.qty, 0);
-  const title = pick.kind === "label" ? items[0]?.label.name ?? pick.label.name : pick.kind === "run" ? pick.run.name : "Print current";
+  // A print whose label isn't in the library (an unsaved one-off, or deleted since): its original dots.
+  const original = pick.kind === "recent" && missing;
+  const snapshot = useSnapshot(original ? pick.job.id : null);
+  const status = useReadiness(lib, original ? [] : items.map((i) => i.label));
+  const problem = original ? (snapshot.ok ? null : snapshot.message) : missing ? "A label is missing. Review the selection." : null;
+  const count = original ? new Set(snapshot.pages.map((i) => i.labelId)).size : items.length;
+  const total = original ? snapshot.pages.length * copies : items.reduce((a, i) => a + i.qty, 0);
+  const title = pick.kind === "label" ? items[0]?.label.name ?? pick.label.name : pick.kind === "run" ? pick.run.name : original ? "Reprint original" : "Print current";
   const single = pick.kind === "label" ? items[0]?.label : undefined;
   const template = templateOf(lib, single);
   const source = pick.kind === "label" ? "quick" : pick.kind === "run" ? `run:${pick.run.id}` : `reprint:${pick.job.id}`;
 
   const print = async () => {
     try {
-      await printLabels(lib, items, ctx, { source });
+      if (original) {
+        const job = snapshotJob(snapshot.entry!, snapshot.pages, ctx, copies);
+        await printLabels(lib, [], job.ctx, { source, plan: job.plan });
+      } else await printLabels(lib, items, ctx, { source });
       toast.success(`Printed ${total} label${total === 1 ? "" : "s"}${online ? "" : " (history is sent when back online)"}`);
     } catch (e) {
       toast.error(String(e));
@@ -308,7 +325,7 @@ function PrintBar({ lib, pick, copies, setCopies, onClear }: { lib: Library; pic
           <div className="min-w-0 flex-1">
             <p className="truncate font-medium">{title}</p>
             <p className="text-sm text-muted-foreground">
-              {items.length} label{items.length === 1 ? "" : "s"} · {total} to print
+              {count} label{count === 1 ? "" : "s"} · {total} to print
             </p>
           </div>
           <Button variant="ghost" size="icon-lg" aria-label="Clear selection" onClick={onClear}>
@@ -316,27 +333,10 @@ function PrintBar({ lib, pick, copies, setCopies, onClear }: { lib: Library; pic
           </Button>
         </div>
         <div className="flex items-center gap-2">
-          <div className="flex items-center rounded-xl border" role="group" aria-label="Copies">
-            <Button variant="ghost" className="size-12 rounded-xl" aria-label="Fewer copies" disabled={copies <= 1} onClick={() => setCopies(Math.max(1, copies - 1))}>
-              <IconMinus className="size-5" />
-            </Button>
-            <Input
-              type="number"
-              inputMode="numeric"
-              min={1}
-              max={999}
-              className="h-12 w-16 border-0 text-center text-lg shadow-none"
-              value={copies}
-              onChange={(e) => setCopies(Math.min(999, Math.max(1, Math.trunc(e.target.valueAsNumber || 1))))}
-              aria-label={pick.kind === "label" ? "Copies" : "Times each"}
-            />
-            <Button variant="ghost" className="size-12 rounded-xl" aria-label="More copies" onClick={() => setCopies(Math.min(999, copies + 1))}>
-              <IconPlus className="size-5" />
-            </Button>
-          </div>
+          <CopiesStepper value={copies} onChange={setCopies} label={pick.kind === "label" ? "Copies" : "Times each"} />
           <Button
             className="h-12 flex-1 text-base"
-            disabled={!status.ready || !total || missing}
+            disabled={!status.ready || !total || !!problem}
             onClick={() => void print()}
             title={status.message}
           >
@@ -344,7 +344,7 @@ function PrintBar({ lib, pick, copies, setCopies, onClear }: { lib: Library; pic
           </Button>
         </div>
         {p.busy && p.progress && <progress className="h-2 w-full" max={p.progress.total} value={p.progress.done} aria-label="Print progress" />}
-        <p role="status" className="text-xs text-muted-foreground">{missing ? "A label is missing. Review the selection." : status.message}</p>
+        <p role="status" className="text-xs text-muted-foreground">{problem ?? status.message}</p>
       </div>
     </div>
   );

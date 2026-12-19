@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useRef } from "react";
 import { Link } from "../../lib/router";
 import { useParams, useSearchParams } from "../../lib/router";
-import { IconAlertTriangle, IconKeyboard, IconPointer, IconX } from "@tabler/icons-react";
+import { IconAlertTriangle, IconX } from "@tabler/icons-react";
 import { labelInvert, matchesRule, type Template, type Variant } from "@labebal/core";
 import { Button } from "../../components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../../components/ui/tabs";
@@ -15,8 +15,8 @@ import { EditorToolbar } from "./EditorToolbar";
 import { makeView } from "./geometry";
 import { useAutosave, useEditorShortcuts } from "./hooks";
 import { Layers } from "./Layers";
-import { NodeProps } from "./NodeProps";
-import { ShortcutsDialog, openShortcuts } from "./Shortcuts";
+import { ElementPanel } from "./ElementPanel";
+import { ShortcutsDialog } from "./Shortcuts";
 import { SizeStrip } from "./SizeStrip";
 import { FieldsPanel, TemplateSettings, VariantsPanel } from "./TemplateProps";
 import { useEditor, useEditorView, type InspectorTab } from "./store";
@@ -66,7 +66,6 @@ function Editor() {
   const { data: lib } = useLibrary();
   const sampleId = useEditor((s) => s.sampleLabelId);
   const variantId = useEditor((s) => s.variantId);
-  const selection = useEditor((s) => s.selection);
   const tab = useEditor((s) => s.tab);
   const sizeId = useEditorView((s) => s.sizeId);
   const settings = useLabelStore((s) => s.settings);
@@ -151,30 +150,7 @@ function Editor() {
             )}
             <div className="min-h-0 flex-1 overflow-y-auto">
               <TabsContent value="element">
-                {selection.length === 1 ? (
-                  <NodeProps key={selection[0]} id={selection[0]} />
-                ) : selection.length > 1 ? (
-                  <p className="p-4 text-sm text-muted-foreground">
-                    {selection.length} elements selected. Drag any of them to move them together, use the align buttons at the top, or group them from the
-                    Layers panel. In a row or column, the arrow keys move them through the order as a block.
-                  </p>
-                ) : (
-                  <div className="space-y-2 p-4 text-sm text-muted-foreground">
-                    <p className="flex items-center gap-1.5 font-medium text-foreground">
-                      <IconPointer className="size-4" /> Click something on the label to change it.
-                    </p>
-                    <ul className="list-disc space-y-1 pl-5 text-xs">
-                      <li>Drag to move, drag the corners to resize. Arrow keys nudge by one dot (Shift: 1 mm).</li>
-                      <li>Drag on an empty spot to select several elements; Shift + click adds one.</li>
-                      <li>Esc selects the group around it, Enter goes inside a group.</li>
-                      <li>Hold Space and drag, or scroll, to pan. Ctrl + scroll to zoom, Ctrl + 0 to fit.</li>
-                      <li>Ctrl+C / V / D copy, paste, duplicate. Ctrl+G groups.</li>
-                    </ul>
-                    <Button size="xs" variant="outline" onClick={openShortcuts}>
-                      <IconKeyboard /> All shortcuts
-                    </Button>
-                  </div>
-                )}
+                <ElementPanel />
               </TabsContent>
               <TabsContent value="template">{isComponent ? <ComponentSettings /> : <TemplateSettings />}</TabsContent>
               <TabsContent value="fields">

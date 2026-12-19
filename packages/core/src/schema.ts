@@ -146,6 +146,13 @@ export interface TextNode extends NodeBase {
   uppercase?: boolean;
   color: Paint;
   weight?: number;
+  /**
+   * Pixel fonts only. "whole" (default): every font pixel is the same whole
+   * number of printer dots, so strokes stay even and the size steps (1x, 2x...).
+   * "any": in-between scales (e.g. 1.5 dots per font pixel) are allowed so the
+   * text can fill its box; some font pixels then print 1 dot, others 2.
+   */
+  pixelScaling?: "whole" | "any";
   /** Outline (stroke) around glyphs, e.g. outlined or knockout text. */
   stroke?: Paint;
   strokeMm?: number;
@@ -167,7 +174,7 @@ export interface TextNode extends NodeBase {
 }
 
 /** Text properties a shared text style can set. */
-export const TEXT_STYLE_KEYS = ["font", "sizePt", "minSizePt", "fit", "weight", "letterSpacing", "lineHeight", "align", "valign", "uppercase", "color", "stroke", "strokeMm"] as const;
+export const TEXT_STYLE_KEYS = ["font", "sizePt", "minSizePt", "fit", "weight", "letterSpacing", "lineHeight", "align", "valign", "uppercase", "color", "stroke", "strokeMm", "pixelScaling"] as const;
 export type TextStyleKey = (typeof TEXT_STYLE_KEYS)[number];
 
 /**

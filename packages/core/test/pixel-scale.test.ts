@@ -13,8 +13,8 @@ import { GlobalFonts, createCanvas as napiCanvas } from "@napi-rs/canvas";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { registerTestFonts } from "./fixtures/fonts";
 import {
-  BUILTIN_FONTS, CanvasMeasurer, PRINTERS, SIZES, labelPixels, pixelFont, renderLabel, setCanvasFactory, wholePixelScale,
-  type LabelNode, type Template, type TextNode,
+  BUILTIN_FONTS, CanvasMeasurer, PRINTERS, SIZES, blitPixels, drawText, labelPixels, pixelFont, preflight, rasterize, renderLabel, setCanvasFactory, wholePixelScale,
+  type LabelNode, type Template, type TextFacts, type TextNode,
 } from "../src";
 import { muncherLabels, muncherTemplate } from "./fixtures/muncher";
 
@@ -144,6 +144,109 @@ describe("pixel fonts render at whole dots per font pixel", () => {
         // Every run is a whole number of font pixels at k dots each.
         expect(runs.reduce(gcd) % k, `${dpi}dpi ${sizePt}pt k=${k}`).toBe(0);
       }
+  });
+});
+
+describe("in-between pixel sizes (pixelScaling: any)", () => {
+  // The reported case: a title 71 font pixels wide in a 105 x 37 dot box at 8 dots/mm.
+  // 1x leaves the box mostly empty, 2x (142 dots) is too wide.
+  const title = (extra: Partial<TextNode> = {}) =>
+    ({ id: "t", type: "text", text: "DREAMCAST GD", font: "Test Pixel 12", sizePt: 20, fit: "shrink", color: "black", w: { kind: "fill" }, h: { kind: "fill" }, ...extra }) as TextNode;
+  const draw = (n: TextNode, w = 105, h = 37) => {
+    const c = napiCanvas(w, h) as unknown as HTMLCanvasElement;
+    const ctx = c.getContext("2d")!;
+    ctx.fillStyle = "#000000";
+    const facts = {} as TextFacts;
+    drawText(ctx, n, n.text, n.sizePt, { x: 0, y: 0, w, h, dpmm: 8 }, facts);
+    return { c, facts };
+  };
+  /** Ink bounds of a canvas (dots). */
+  const inkBox = (c: HTMLCanvasElement) => {
+    const d = c.getContext("2d")!.getImageData(0, 0, c.width, c.height).data;
+    let l = Infinity, r = -1;
+    for (let y = 0; y < c.height; y++) for (let x = 0; x < c.width; x++) if (d[(y * c.width + x) * 4 + 3] >= 128) (l = Math.min(l, x)), (r = Math.max(r, x));
+    return { l, r: r + 1 };
+  };
+
+  it("whole scales (default) drop to 1x; in-between sizes fill the box", () => {
+    const off = draw(title());
+    expect(off.facts.pixelScale).toBe(1);
+    const on = draw(title({ pixelScaling: "any" }));
+    const k = on.facts.pixelScale!;
+    expect(k).toBeGreaterThan(1.4);
+    expect(k).toBeLessThan(2);
+    expect(on.facts.overflow).toBe(false);
+    const ink = inkBox(on.c);
+    expect(ink.l).toBeGreaterThanOrEqual(0);
+    expect(ink.r).toBeLessThanOrEqual(105);
+    expect(ink.r - ink.l).toBeGreaterThan(100);
+  });
+
+  it("the measurer reports what is drawn (hug boxes fit)", () => {
+    const n = title({ pixelScaling: "any" });
+    const used = draw(n).facts;
+    const m = new CanvasMeasurer(8).measure(n, n.text, used.usedPt);
+    expect(m.w * 8).toBeLessThanOrEqual(105 + 1e-6);
+    expect(m.w * 8).toBeGreaterThan(104);
+    expect(new CanvasMeasurer(8).pixelStepPt(n)).toBeUndefined();
+  });
+
+  it("the minimum size still wins", () => {
+    const f = draw(title({ pixelScaling: "any", minSizePt: 12 })).facts;
+    expect(f.usedPt).toBeCloseTo(12, 5);
+    expect(f.overflow).toBe(true);
+  });
+
+  it("every font pixel maps to whole dots from one origin: no gaps, no overlaps", () => {
+    const r = rasterize("DREAMCAST", "Test Pixel 12", pixelFont("Test Pixel 12")!);
+    const s = 1.55, x0 = 0.3, y0 = -20.6;
+    const c = napiCanvas(140, 40) as unknown as HTMLCanvasElement;
+    const ctx = c.getContext("2d")!;
+    blitPixels(ctx, r, x0, y0, s, "#000000", r.left, r.right);
+    const out = ctx.getImageData(0, 0, 140, 40).data;
+    const src = r.canvas.getContext("2d")!.getImageData(0, 0, r.canvas.width, r.canvas.height).data;
+    const X = (j: number) => Math.round(x0 + (j - r.left) * s), Y = (i: number) => Math.round(y0 + i * s);
+    let checked = 0;
+    for (let i = 0; i < r.canvas.height; i++)
+      for (let j = r.left; j < r.right; j++) {
+        const ink = src[(i * r.canvas.width + j) * 4 + 3] >= 128;
+        for (let y = Math.max(0, Y(i)); y < Math.min(40, Y(i + 1)); y++)
+          for (let x = X(j); x < X(j + 1); x++) {
+            expect(out[(y * 140 + x) * 4 + 3] >= 128, `font px ${j},${i} dot ${x},${y}`).toBe(ink);
+            checked++;
+          }
+      }
+    expect(checked).toBeGreaterThan(500);
+  });
+
+  it("letter-spaced and justified text fit what is drawn", () => {
+    for (const extra of [{ letterSpacing: 0.25 }, { align: "justify" as const }]) {
+      for (const pixelScaling of [undefined, "any" as const]) {
+        const n = title({ ...extra, pixelScaling });
+        const { c, facts } = draw(n, 160, 37);
+        const ink = inkBox(c);
+        expect(facts.overflow, JSON.stringify(extra)).toBe(false);
+        expect(ink.l).toBeGreaterThanOrEqual(0);
+        expect(ink.r).toBeLessThanOrEqual(160);
+      }
+    }
+    // Letter spacing: fit measures letters as drawn (ink widths + spacing), not the whole line's raster.
+    const spaced = draw(title({ letterSpacing: 0.25, pixelScaling: "any" }), 160, 37);
+    expect(inkBox(spaced.c).r - inkBox(spaced.c).l).toBeGreaterThan(155);
+  });
+
+  it("preflight explains a whole-step drop for pixel fonts", () => {
+    const t: Template = {
+      id: "p", name: "p", schema: 2, design: { w: 30, h: 14 }, fields: [],
+      root: { id: "root", type: "frame", layout: "free", w: { kind: "fill" }, h: { kind: "fill" }, children: [
+        { ...title(), x: 0, y: 0, w: { kind: "fixed", mm: 105 / 8 }, h: { kind: "fixed", mm: 37 / 8 } } as LabelNode,
+      ] },
+    };
+    const o = { w: 240, h: 112, dpmm: 8, marginMm: 0, invert: false };
+    const shrunk = preflight(t, { values: {} }, o).find((i) => i.rule === "text-shrunk");
+    expect(shrunk?.message).toMatch(/next pixel size \([\d.]+ pt\) needs \d+ dots across, the box is 105/);
+    (t.root.children[0] as TextNode).pixelScaling = "any";
+    expect(preflight(t, { values: {} }, o).find((i) => i.rule === "text-shrunk")?.message ?? "").not.toMatch(/next pixel size/);
   });
 });
 

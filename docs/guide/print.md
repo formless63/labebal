@@ -27,6 +27,28 @@ leaves its lines in place, so check History before printing again.
 current library values. Finish approved requests before saving the queue as
 a run. A missing label needs attention before the run can print.
 
+## Print a one-off label
+
+Choose **New one-off** in Quick print or under the label list. It starts empty
+at the current size, stock and ribbon. Nothing goes into the library unless
+you save it.
+
+**Rows** stacks text, icons, pictures, codes and lines. Each text row has its
+own font, size, weight and alignment, and shrinks to fit. An icon, picture or
+2D code can take its own row or sit left or right of the text next to it.
+**Canvas** edits the same label with the template editor's tools. Choose
+**Place freely** there to drag anything anywhere. Rows then offers to stack
+the parts again, and Undo brings the layout back.
+
+Set the copies and print. The print appears in History with its picture and
+can be reprinted from there or from **Recent** in Quick print, saved or not.
+
+**Save** asks for a name and adds a normal label with its own design, tagged
+`one-off`. Saving needs the editor role. Later changes wait for the next
+**Save**. Leaving forgets a label that was printed, saved or empty. Otherwise
+you can save it, discard it or keep editing. Uploaded pictures stay in the
+picture library either way.
+
 ## Check the proof
 
 A simple label can print immediately. Quick print, boards, stock runs and
@@ -47,6 +69,10 @@ entries of up to 5,000 copies each. Check the batch before replaying it.
 
 Pause, resume or stop from the print queue. After a jam, timeout or lost
 connection, wait for the printer to stop and inspect the output.
+
+Niimbot printers get one copy at a time. The next copy is sent once the
+previous one is finished. If a label makes no progress for 20
+seconds, the run stops and names that label.
 
 - **Confirmed** counts copies the printer reported complete or you verified.
 - **Uncertain** counts copies sent without a reliable completion signal.
@@ -138,7 +164,7 @@ If local storage fails, keep the tab open and verify output before retrying.
 with the original setup. It repeats serial numbers. Older records without
 the final dots cannot reproduce the original. **Print current** uses today's
 library and reserves new numbers. Quick print's **Recent** also uses current
-values. Resolve uncertain copies in the queue before reprinting. Mark a
+values, or the recorded dots when a label isn't in the library. Resolve uncertain copies in the queue before reprinting. Mark a
 misprint **Void** to preserve its record.
 
 **Settings > You** shows your reprint jobs, uncertain jobs, proof conflicts

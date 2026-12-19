@@ -15,6 +15,7 @@ import { Label as UiLabel } from "../../components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../components/ui/select";
 import { useCan } from "../auth/me-client";
 import { useLabelStore } from "../labels/store";
+import { swatchOptions, useSwatches } from "../labels/swatches";
 import { Hint } from "../printers/ui";
 import { parseTags, TagChips } from "../library/tags";
 
@@ -69,12 +70,16 @@ export function StockSection() {
     set({ [key]: [...list, item] });
   };
   const remove = (kind: Kind, id: string) => {
-    if (kind === "stock") set({ customMaterials: stock.filter((x) => x.id !== id), ...(settings.material === id ? { material: "white" } : {}) });
-    else set({ customRibbons: ribbons.filter((x) => x.id !== id), ...(settings.ribbon === id ? { ribbon: "black" } : {}) });
+    const material = settings.defaultMaterial && settings.defaultMaterial !== id ? settings.defaultMaterial : "white";
+    const ribbon = settings.defaultRibbon && settings.defaultRibbon !== id ? settings.defaultRibbon : "black";
+    if (kind === "stock")
+      set({ customMaterials: stock.filter((x) => x.id !== id), ...(settings.material === id ? { material } : {}), ...(settings.defaultMaterial === id ? { defaultMaterial: undefined } : {}) });
+    else set({ customRibbons: ribbons.filter((x) => x.id !== id), ...(settings.ribbon === id ? { ribbon } : {}), ...(settings.defaultRibbon === id ? { defaultRibbon: undefined } : {}) });
   };
 
   return (
     <div className="grid gap-6 md:grid-cols-2">
+      <TeamDefault canEdit={canEdit} />
       <SwatchList
         title="Your stock"
         help="Label stock that isn't in the built-in list. Mark whether it needs a ribbon (thermal transfer) or is heat-sensitive paper (direct thermal)."
@@ -104,6 +109,56 @@ export function StockSection() {
             setEditing(null);
           }}
         />
+      )}
+    </div>
+  );
+}
+
+const BUILT_IN = "built-in";
+
+/** The team's default stock and ribbon: what every browser uses until it picks its own in the toolbar. */
+function TeamDefault({ canEdit }: { canEdit: boolean }) {
+  const settings = useLabelStore((s) => s.settings);
+  const setTeamSwatch = useLabelStore((s) => s.setTeamSwatch);
+  const { materials, ribbons } = useSwatches();
+  const current = settings.material === settings.defaultMaterial && settings.ribbon === settings.defaultRibbon;
+  const pick = (value: string | undefined, options: { value: string; label: string }[], builtIn: string, onChange: (v: string | undefined) => void, label: string) => (
+    <Select value={value ?? BUILT_IN} onValueChange={(v) => onChange(v === BUILT_IN ? undefined : v)} disabled={!canEdit}>
+      <SelectTrigger size="sm" aria-label={label}>
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        <SelectItem value={BUILT_IN}>{builtIn} (built-in)</SelectItem>
+        {options.map((o) => (
+          <SelectItem key={o.value} value={o.value}>
+            {o.label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+  return (
+    <div className="flex flex-wrap items-center gap-2 rounded-md border px-3 py-2 text-sm md:col-span-2">
+      <span className="font-medium">
+        Default
+        <Hint>Stock and ribbon every browser starts with. A browser keeps following it until someone picks stock or ribbon in its toolbar.</Hint>
+      </span>
+      <span className="text-xs text-muted-foreground">Stock</span>
+      {pick(settings.defaultMaterial, swatchOptions(materials), "White", (v) => setTeamSwatch({ material: v }), "Default stock")}
+      <span className="text-xs text-muted-foreground">Ribbon</span>
+      {pick(settings.defaultRibbon, swatchOptions(ribbons), "Black", (v) => setTeamSwatch({ ribbon: v }), "Default ribbon")}
+      {canEdit && (
+        <Button size="sm" variant="outline" disabled={current} title="Make this browser's stock and ribbon the default" onClick={() => setTeamSwatch({ material: settings.material, ribbon: settings.ribbon }, true)}>
+          Use current
+        </Button>
+      )}
+      <span className="ml-auto text-xs text-muted-foreground" title={settings.ownSwatch ? "Stock or ribbon was picked in this browser's toolbar" : undefined}>
+        {settings.ownSwatch ? "This browser: own pick" : "This browser follows it"}
+      </span>
+      {settings.ownSwatch && (
+        <Button size="sm" variant="ghost" title="Use the default stock and ribbon in this browser again" onClick={() => setTeamSwatch({}, true)}>
+          Follow
+        </Button>
       )}
     </div>
   );
