@@ -118,6 +118,9 @@ class Scan:
             masked = re.sub(rb'"author"\s*:\s*"' + user + rb'"', b"", masked)
         if PurePosixPath(name).name == "LICENSE":
             masked = re.sub(rb"(?m)^copyright \(c\) \d{4} " + user + rb"$", b"", masked)
+        if name == ".kit.toml":
+            # Only the repository policy's single approved name, never a nested copy.
+            masked = re.sub(rb'(?m)^publish_allow *= *\[ *"' + user + rb'" *\] *$', b"", masked)
         if re.fullmatch(r"assets/chunks/@localSearchIndex[\w.-]+\.js", name):
             # VitePress indexes individual words from the approved repository links.
             masked = re.sub(rb'\["' + user + rb'",\{"\d+":\{[\d":,]+\}', b"", masked)

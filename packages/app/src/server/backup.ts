@@ -23,6 +23,7 @@ import {
 import * as schema from "../db/schema";
 import { getDb, HOST_MIGRATIONS_TABLE, type DB } from "../db";
 import { env, featureOn, host } from "./host";
+import { repairAssetHashes } from "./packs";
 
 type Exec = Pick<DB, "execute">;
 const rowsOf = <T>(r: unknown): T[] => (Array.isArray(r) ? r : ((r as { rows?: T[] }).rows ?? [])) as T[];
@@ -221,6 +222,7 @@ export async function restoreBackup(bytes: Uint8Array, mode: RestoreMode, dryRun
         set: { next: sql`excluded.next`, recovery: "paused", updatedAt: new Date() },
       });
   });
+  await repairAssetHashes(db); // the backup may come from an older version
   return { plan, manifest: data.manifest, restored, dryRun, replaceBlocked };
 }
 

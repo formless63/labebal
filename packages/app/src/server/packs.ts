@@ -17,7 +17,7 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, notLike, or } from "drizzle-orm";
 import {
   PACK_MANIFEST,
   PackError,
@@ -385,6 +385,22 @@ async function refreshSourceIn(db: DB, id: string, force = true, viewer?: Identi
 
 /* ------------------------------------------------------------ hashing rows */
 
+const isSvg = (a: Pick<SharedAsset, "kind" | "mime">) => a.kind === "icon" || a.mime === "image/svg+xml";
+
+/** The asset as the library stores it: SVGs sanitised. Null when an SVG has nothing drawable. */
+function cleanAsset<T extends Pick<SharedAsset, "kind" | "mime" | "data">>(a: T): T | null {
+  if (!isSvg(a)) return a;
+  const svg = sanitizeSvg(Buffer.from(a.data).toString("utf8"));
+  return svg ? { ...a, data: Buffer.from(svg, "utf8") } : null;
+}
+
+/** Marks SVG hashes taken after sanitising; ones without it are from older versions (see `repairAssetHashes`). */
+const CLEAN_HASH = "clean:";
+
+/** Content hash of an asset, the same for a pack's SVG file and the sanitised copy in the library. */
+const assetHash = async (a: Pick<SharedAsset, "kind" | "mime" | "meta" | "data">) =>
+  isSvg(a) ? CLEAN_HASH + (await itemHash("asset", cleanAsset(a) ?? a)) : itemHash("asset", a);
+
 async function currentItems(db: DB, keys: { kind: PackItemKind; id: string }[]) {
   const ids = (k: PackItemKind) => [...new Set(keys.filter((x) => x.kind === k).map((x) => x.id))];
   const out = new Map<string, { hash: string; name: string; value: unknown }>();
@@ -403,7 +419,7 @@ async function currentItems(db: DB, keys: { kind: PackItemKind; id: string }[]) 
   const aIds = ids("asset");
   if (aIds.length)
     for (const r of await db.select().from(assets).where(inArray(assets.id, aIds)))
-      out.set(itemKey("asset", r.id), { hash: await itemHash("asset", { kind: r.kind, mime: r.mime, meta: r.meta, data: new Uint8Array(r.data) }), name: r.name, value: null });
+      out.set(itemKey("asset", r.id), { hash: await assetHash(r), name: r.name, value: null });
   return out;
 }
 
@@ -508,14 +524,14 @@ async function syncPack(db: DB, pack: ResolvedPack, o: { sourceId: string | null
 
   const docs = new Map<string, unknown>();
   const incoming: IncomingItem[] = [];
-  const add = async (kind: PackItemKind, id: string, value: unknown, hashOf: unknown = value) => {
+  const add = async (kind: PackItemKind, id: string, value: unknown, hash?: string) => {
     docs.set(itemKey(kind, id), value);
-    incoming.push({ kind, id, hash: await itemHash(kind, hashOf) });
+    incoming.push({ kind, id, hash: hash ?? (await itemHash(kind, value)) });
   };
   for (const t of pack.templates) await add("template", t.id, t);
   for (const l of incomingLabels) await add("label", l.id, l);
   for (const d of pack.datasets) await add("dataset", d.id, d);
-  for (const a of assetsIn) await add("asset", a.id, a);
+  for (const a of assetsIn) await add("asset", a.id, a, await assetHash(cleanAsset(a) ?? a)); // hashed as writeItem stores it
 
   const keys = [...incoming.map((i) => ({ kind: i.kind, id: i.id })), ...owned.map((x) => ({ kind: x.kind, id: x.itemId }))];
   const current = await currentItems(db, keys);
@@ -596,12 +612,9 @@ async function writeItem(tx: DB, kind: PackItemKind, value: unknown, currentValu
   } else if (kind === "dataset") datasetWrites.push(value as Dataset);
   else {
     const a = value as SharedAsset;
-    let data = Buffer.from(a.data);
-    if (a.kind === "icon" || a.mime === "image/svg+xml") {
-      const clean = sanitizeSvg(data.toString("utf8"));
-      if (!clean) throw new PackError(`${a.name}: no drawable shapes in this SVG`);
-      data = Buffer.from(clean, "utf8");
-    }
+    const clean = cleanAsset(a);
+    if (!clean) throw new PackError(`${a.name}: no drawable shapes in this SVG`);
+    const data = Buffer.from(clean.data);
     const row = { id: a.id, name: a.name, kind: a.kind, mime: a.mime, size: data.length, data, meta: a.meta };
     await tx.insert(assets).values(row).onConflictDoUpdate({ target: assets.id, set: row });
   }
@@ -867,6 +880,31 @@ export async function resetItems(sel: { packId?: string; items?: { kind: PackIte
 }
 
 /* ---------------------------------------------------- start-up (getDb) */
+
+/**
+ * Older versions recorded the hash of a pack's SVG file as shipped, but the
+ * library holds the sanitised copy, so every such icon looked changed here and
+ * updates skipped it. Only a pack sync ever writes an existing asset's bytes,
+ * so the stored artwork of an asset that came from this pack is the pack's:
+ * record its hash instead. Metadata can be edited here (renaming an icon adds
+ * a title), so only what packs ship (keywords) is counted and such edits still
+ * show as changed. A row that did not come from the pack stays as it is.
+ * Repaired hashes carry `CLEAN_HASH` and are never looked at again.
+ */
+export async function repairAssetHashes(db: DB) {
+  const rows = await db
+    .select({ packId: packItems.packId, hash: packItems.hash, asset: assets })
+    .from(packItems)
+    .innerJoin(assets, eq(assets.id, packItems.itemId))
+    .where(and(eq(packItems.kind, "asset"), notLike(packItems.hash, `${CLEAN_HASH}%`), or(eq(assets.kind, "icon"), eq(assets.mime, "image/svg+xml"))));
+  for (const { packId, hash, asset } of rows) {
+    const same = (await itemHash("asset", asset)) === hash;
+    if (!same && asset.meta.pack !== packId) continue;
+    const { keywords } = asset.meta;
+    const fixed = await assetHash(same ? asset : { ...asset, meta: keywords === undefined ? {} : { keywords } });
+    await db.update(packItems).set({ hash: fixed }).where(and(eq(packItems.kind, "asset"), eq(packItems.itemId, asset.id), eq(packItems.hash, hash)));
+  }
+}
 
 /**
  * Runs once per start (from seed.ts, with the db being opened): make sure

@@ -43,6 +43,19 @@ class Privacy(unittest.TestCase):
         pending.check("readme", url)
         self.assertTrue(pending.failed)
 
+    def test_owner_policy(self):
+        line = b'[git]\npublish_allow = ["fixture-owner"]\n'
+        self.scan.check(".kit.toml", line)
+        self.assertFalse(self.scan.failed)
+        for name, data in [
+            ("nested/.kit.toml", line),
+            (".kit.toml", line + b"# fixture-owner\n"),
+            (".kit.toml", line.replace(b"owner", b"owner-two")),
+        ]:
+            scan = guard["Scan"]("fixture-owner", "sample", [], True)
+            scan.check(name, data)
+            self.assertTrue(scan.failed)
+
     def test_highlighter_keyword(self):
         path = "assets/chunks/emacs-lisp-abcdefgh.abcdefgh.js"
         # Public grammar excerpt, split to keep this source subject to the normal scan.

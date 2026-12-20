@@ -1,0 +1,3 @@
+# The project is public under this name. Every other publish check stays on.
+[git]
+publish_allow = ["formless63"]

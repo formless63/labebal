@@ -4,13 +4,14 @@
  */
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { readFileSync } from "node:fs";
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
-import { eq } from "drizzle-orm";
-import { loadPack, type PackReader, type ResolvedPack } from "@labebal/core";
+import { and, eq } from "drizzle-orm";
+import { itemHash, loadPack, type PackReader, type ResolvedPack } from "@labebal/core";
 import * as schema from "../db/schema";
 import type { DB } from "../db";
 
@@ -148,5 +149,76 @@ describe("packs on a database", () => {
     const admin = await packsView({ ...OPEN_IDENTITY, role: "admin" });
     expect(JSON.stringify(admin)).not.toMatch(/own-id|own-login|sensitive-value/);
     expect(admin.sources.find((s) => s.id === "source")?.input).toBe("private-source");
+  });
+});
+
+// Sanitising rewrites these SVGs, so the library never holds the bytes the pack ships.
+describe("pack icons", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "pack-icons-"));
+  const manifest = path.join(root, "handling", "labebal-pack.json");
+  const ids = ["icon-a", "icon-b", "icon-c"];
+  const ship = (version: string, d: string) => {
+    for (const id of ids) writeFileSync(path.join(root, "handling", `${id}.svg`), `<?xml version="1.0"?><!-- ${id} --><svg viewBox="0 0 9 9" class="x"><path d="${d}"/></svg>`);
+    writeFileSync(manifest, JSON.stringify({ id: "handling", name: "Icons", version, assets: ids.map((id) => ({ path: `${id}.svg`, id, kind: "icon", keywords: ["box"] })) }));
+  };
+  const icon = async (id: string) => (await db.select().from(schema.assets).where(eq(schema.assets.id, id)))[0];
+  const art = async (id: string) => Buffer.from((await icon(id)).data).toString("utf8");
+  const changed = async () => {
+    const { packsView } = await import("./packs");
+    return (await packsView()).installed.find((p) => p.id === "handling")!.changed.map((c) => c.id).sort();
+  };
+
+  beforeAll(async () => {
+    process.env.LABEBAL_BUILTIN_PACKS = path.join(root, "examples");
+    mkdirSync(path.join(root, "handling"));
+    db = drizzle(new PGlite(), { schema }) as unknown as DB;
+    await migrate(db as never, { migrationsFolder: path.join(web, "drizzle") });
+    ship("1.0.0", "M0 0h1");
+    const { seedIfEmpty } = await import("./seed");
+    await seedIfEmpty(db);
+  }, 60_000);
+  afterAll(() => {
+    process.env.LABEBAL_BUILTIN_PACKS = examplesDir;
+    rmSync(root, { recursive: true });
+  });
+
+  it("are unchanged after install, and an update brings new artwork", async () => {
+    const { installPack, removePlan, updatePack } = await import("./packs");
+    expect((await installPack("builtin-examples", "handling")).inserted).toBe(3);
+    expect(await art("icon-a")).not.toContain("class");
+    expect(await changed()).toEqual([]);
+    expect(await removePlan("handling")).toMatchObject({ remove: 3, changed: [] });
+    ship("1.1.0", "M0 0h2");
+    expect(await updatePack("handling")).toMatchObject({ updated: 3, kept: [] });
+    expect(await art("icon-a")).toContain("M0 0h2");
+    expect(await changed()).toEqual([]);
+  });
+
+  it("recorded by an older version are repaired at start, except real edits", async () => {
+    const { updatePack } = await import("./packs");
+    const { seedIfEmpty } = await import("./seed");
+    // Older versions recorded the hash of the file as shipped.
+    const shipped = await loadPack(pathToFileURL(manifest).href, fsReader, { withAssets: true });
+    for (const a of shipped.assets)
+      await db.update(schema.packItems).set({ hash: await itemHash("asset", a) }).where(and(eq(schema.packItems.kind, "asset"), eq(schema.packItems.itemId, a.id)));
+    // Renamed here; and one that did not come from the pack.
+    await db.update(schema.assets).set({ meta: { ...(await icon("icon-b")).meta, title: "Mine" } }).where(eq(schema.assets.id, "icon-b"));
+    await db.update(schema.assets).set({ meta: {} }).where(eq(schema.assets.id, "icon-c"));
+    expect(await changed()).toEqual(ids);
+    await seedIfEmpty(db);
+    expect(await changed()).toEqual(["icon-b", "icon-c"]);
+    // An edit made after the repair is still an edit at the next start.
+    const { meta } = await icon("icon-a");
+    await db.update(schema.assets).set({ meta: { ...meta, title: "Later" } }).where(eq(schema.assets.id, "icon-a"));
+    await seedIfEmpty(db);
+    expect(await changed()).toEqual(ids);
+    await db.update(schema.assets).set({ meta }).where(eq(schema.assets.id, "icon-a"));
+
+    ship("1.2.0", "M0 0h3");
+    const r = await updatePack("handling");
+    expect(r.updated).toBe(1);
+    expect(r.kept.map((k) => k.id).sort()).toEqual(["icon-b", "icon-c"]);
+    expect(await art("icon-a")).toContain("M0 0h3");
+    expect(await art("icon-b")).toContain("M0 0h2");
   });
 });
