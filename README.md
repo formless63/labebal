@@ -58,7 +58,7 @@ guide](docs/guide/start.md) and [portable profiles](docs/guide/print.md).
   pairing. Dedicated screens require a live server connection.
 - [Design and edit labels](docs/guide/design.md) with gallery filters and a
   spreadsheet-style grid. Try [community templates and icons](docs/guide/community.md)
-  in Settings → Packs.
+  in Settings → Library.
 - [Automation](docs/guide/automation.md) routes manual, timed, dataset-change
   and restock jobs in order. Jobs require review by default. Unattended
   dispatch needs explicit administrator opt-in and a network printer.

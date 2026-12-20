@@ -1,4 +1,4 @@
-/** Quick print boards repository: saved sets of one-tap labels (label + size + quantity). */
+/** Boards repository: saved sets of one-tap labels (label + size + quantity). */
 import { asc, eq } from "drizzle-orm";
 import { getDb } from "../db";
 import { boards, type BoardTile } from "../db/schema";

@@ -28,6 +28,7 @@ import {
   labelFolder,
   listPackEntries,
   loadPack,
+  mockupAssetId,
   packFiles,
   planPackRemove,
   planPackSync,
@@ -206,11 +207,12 @@ const listing = (p: ResolvedPack, url: string): PackListing => ({
     templates: p.templates.length,
     labels: p.labels.length,
     datasets: p.datasets.length,
-    assets: p.assets.filter((a) => a.kind !== "font").length,
+    assets: p.assets.filter((a) => a.kind === "image" || a.kind === "icon").length,
     fonts: p.assets.filter((a) => a.kind === "font").length,
   },
   templates: p.templates,
   labels: p.labels,
+  ...(p.manifest.mockups.length ? { mockups: p.manifest.mockups.map((m) => ({ id: mockupAssetId(p.manifest.id, m.id), name: m.name })) } : {}),
   warnings: checkPack(p).map((i) => `${i.level === "error" ? "Error: " : ""}${i.file ? `${i.file}: ` : ""}${i.message}`),
 });
 
@@ -439,7 +441,8 @@ export async function packsView(viewer?: Identity): Promise<PacksView> {
     const name = (l: (typeof mine)[number]) => current.get(itemKey(l.kind, l.itemId))?.name ?? (l.doc as { name?: string } | null)?.name ?? l.itemId;
     const tIds = mine.filter((l) => l.kind === "template").map((l) => l.itemId);
     const dependents = tIds.length ? (await db.select({ id: labels.id }).from(labels).where(inArray(labels.templateId, tIds))).filter((r) => !ownedLabels.has(r.id)).length : 0;
-    const avail = (p.sourceId && sources.find((s) => s.id === p.sourceId)?.index?.packs.find((x) => x.id === p.id)?.version) || latest.get(p.id) || null;
+    const listed = p.sourceId ? sources.find((s) => s.id === p.sourceId)?.index?.packs.find((x) => x.id === p.id) : undefined;
+    const avail = listed?.version || latest.get(p.id) || null;
     view.push({
       id: p.id,
       name: p.name,
@@ -459,6 +462,7 @@ export async function packsView(viewer?: Identity): Promise<PacksView> {
       available: avail && compareVersions(avail, p.version) > 0 ? avail : null,
       skipped: skips.find((x) => x.packId === p.id)?.version ?? null,
       dependents,
+      missingMockups: listed?.version === p.version && !!listed.mockups?.some((x) => !links.some((l) => l.kind === "asset" && l.itemId === x.id)),
     });
   }
   const sorted = sources.sort((a, b) => (a.kind === b.kind ? a.createdAt.getTime() - b.createdAt.getTime() : a.kind === "builtin" ? -1 : 1));
@@ -1033,11 +1037,24 @@ export async function exportItemHashes(items: Awaited<ReturnType<typeof exportIt
   return out;
 }
 
+/** Mockups of the packs these templates and labels came from: they go along in an export. */
+async function packMockups(items: { templates: Template[]; labels: Label[] }): Promise<SharedAsset[]> {
+  const db = await getDb();
+  const links = await db.select({ packId: packItems.packId, kind: packItems.kind, itemId: packItems.itemId }).from(packItems);
+  const exported = new Set([...items.templates.map((t) => itemKey("template", t.id)), ...items.labels.map((l) => itemKey("label", l.id))]);
+  const from = [...new Set(links.filter((l) => exported.has(itemKey(l.kind, l.itemId))).map((l) => l.packId))];
+  const ids = links.filter((l) => l.kind === "asset" && from.includes(l.packId)).map((l) => l.itemId);
+  const rows = ids.length ? await db.select().from(assets).where(and(eq(assets.kind, "mockup"), inArray(assets.id, ids))) : [];
+  return rows.map((a) => ({ id: a.id, name: a.name, kind: a.kind, mime: a.mime, meta: a.meta, data: new Uint8Array(a.data) }));
+}
+
 /** Pack folder files (manifest first) for library items: "Export as pack" and "Publish to GitHub". */
 export async function buildPackFiles(req: ExportRequest) {
   const items = await exportItems(req);
   if (!items.templates.length) throw new PackError("nothing to export: pick templates or labels");
-  const files = packFiles(req.manifest, { ...items, assets: await usedAssets(items.templates, items.labels) });
+  const used = await usedAssets(items.templates, items.labels);
+  const mockups = (await packMockups(items)).filter((m) => !used.some((a) => a.id === m.id));
+  const files = packFiles(req.manifest, { ...items, assets: [...used, ...mockups] });
   return { files, items, counts: { templates: items.templates.length, labels: items.labels.length, datasets: items.datasets.length } };
 }
 

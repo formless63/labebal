@@ -181,6 +181,111 @@
           "family"
         ]
       }
+    },
+    "mockups": {
+      "default": [],
+      "description": "Objects for the Mockups screen.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 64,
+            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+            "description": "Stable id within the pack (`/mockups?scene=<id>`)."
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "widthMm": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 2000,
+            "description": "Real width of the whole picture, mm."
+          },
+          "heightMm": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 2000,
+            "description": "Real height of the whole picture, mm."
+          },
+          "size": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Label size id shown first, e.g. `m2-40x30`."
+          },
+          "label": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number",
+                "description": "Label centre from the left edge of the picture, mm."
+              },
+              "y": {
+                "type": "number",
+                "description": "Label centre from the top edge of the picture, mm."
+              },
+              "rotation": {
+                "description": "Degrees clockwise.",
+                "type": "number",
+                "minimum": -360,
+                "maximum": 360
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ],
+            "description": "Where the label goes."
+          },
+          "maxLabel": {
+            "description": "Biggest label that fits the spot (before rotation), mm. Bigger ones get a hint.",
+            "type": "object",
+            "properties": {
+              "widthMm": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "maximum": 2000
+              },
+              "heightMm": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "maximum": 2000
+              }
+            },
+            "required": [
+              "widthMm",
+              "heightMm"
+            ]
+          },
+          "image": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The object, seen straight on: PNG or WebP with a transparent background (flat SVG shapes work too). 24 px per mm is sharp in every export."
+          },
+          "front": {
+            "description": "Optional picture of the same size drawn over the label, e.g. a clear cover.",
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "widthMm",
+          "heightMm",
+          "size",
+          "label",
+          "image"
+        ]
+      }
     }
   },
   "required": [

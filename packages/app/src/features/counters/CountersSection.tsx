@@ -36,7 +36,7 @@ export function CountersSection() {
   const counters = useCounters();
   const [editing, setEditing] = useState<CounterDef | "new" | null>(null);
   return (
-    <div id="counters" className="scroll-mt-20 space-y-4">
+    <div className="space-y-4">
       <p className="text-sm text-muted-foreground">
         Numbers that keep counting between prints: box, batch or serial numbers. Use them in a template as <code>{"{{counter:name}}"}</code> or{" "}
         <code>{"{{counter:name:0000}}"}</code>, or let a template number <code>{"{{seq}}"}</code> from one (Template editor &gt; Fields). Each print reserves its numbers

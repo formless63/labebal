@@ -95,7 +95,7 @@ export function ConnectMenu({ size = "sm", className, guide = true }: { size?: "
         {!net?.length &&
           (admin ? (
             <DropdownMenuItem asChild>
-              <Link href="/settings">
+              <Link href="/settings#network">
                 <IconSettings /> Add one in Settings
               </Link>
             </DropdownMenuItem>

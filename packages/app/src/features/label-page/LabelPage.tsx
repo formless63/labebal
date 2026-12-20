@@ -5,6 +5,7 @@
  * from, notes (editors), last prints, and Print again / Edit / Open in inventory.
  */
 import { useState } from "react";
+import { PRINT } from "../../components/nav";
 import { Link } from "../../lib/router";
 import { useParams, useRouter } from "../../lib/router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -170,11 +171,11 @@ export function LabelPage() {
   const printAgain = () => {
     enqueue(label.id, 1, { labels: [label], templates: [template] });
     toast.success(`Added ${label.name} to the print queue`);
-    router.push("/");
+    router.push(PRINT);
   };
   const edit = () => {
     select(label.id);
-    router.push("/");
+    router.push(PRINT);
   };
   const copyLink = async () => {
     try {

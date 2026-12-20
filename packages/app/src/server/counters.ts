@@ -245,7 +245,7 @@ export async function reserveNumbers(items: ReserveRequest[], opts: { source?: s
         .where(and(eq(counterValues.counterId, def.id), eq(counterValues.scopeKey, key)))
         .for("update");
       if (row.recovery === "paused")
-        throw new CounterError(`Counter "${def.id}" (${key || "global"}) is paused after restore. Reconcile it in Settings → Counters.`);
+        throw new CounterError(`Counter "${def.id}" (${key || "global"}) is paused after restore. Reconcile it in Settings → Library → Counters.`);
       const state: CounterState | undefined = fresh.length ? undefined
         : row.recovery === "resumed" ? { next: row.next, period: counterPeriod(def.reset, now), watched }
         : { next: row.next, period: row.period, watched: row.watched };

@@ -44,7 +44,7 @@ function AdminBackups() {
       const dry = await fetch(url("merge", "&dryRun=1"), { method: "POST", body }).then((r) => json<Plan>(r));
       const rows = dry.manifest.tables.filter((t) => t.rows).map((t) => `${t.rows} ${pretty(t.name)}`).join(", ");
       const affected = [...dry.plan.tables, ...dry.plan.missing].join(", ");
-      const recovery = "Restored serials pause until an administrator verifies each sequence in Settings → Counters.";
+      const recovery = "Restored serials pause until an administrator verifies each sequence in Settings → Library → Counters.";
       const replace = !dry.replaceBlocked.length && await confirmDialog({
         title: `Restore the backup from ${fmt.format(new Date(dry.manifest.createdAt))}?`,
         description: (

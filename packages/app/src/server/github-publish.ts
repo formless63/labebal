@@ -63,7 +63,7 @@ async function repoState(acc: AccountRow, owner: string, repo: string, branch: s
   if ((ref.status === 409 || ref.status === 404) && init) {
     // 409 "Git Repository is empty"; 404 on an empty repo's default branch.
     if (ref.status === 404 && branch !== defaultBranch) throw new GithubError(`${owner}/${repo} has no branch "${branch}"`, 404);
-    const readme = `# ${repo}\n\nLabel packs for [labebal](https://github.com/formless63/labebal). Add this repository in labebal under Settings > Packs to use them.\n`;
+    const readme = `# ${repo}\n\nLabel packs for [labebal](https://github.com/formless63/labebal). Add this repository in labebal under Settings > Library to use them.\n`;
     ok(await asAccount(acc, `${base}/contents/README.md`, { method: "PUT", json: { message: "Start labebal packs", content: Buffer.from(readme).toString("base64"), branch } }), "Create first commit");
     ref = await asAccount(acc, `${base}/git/ref/heads/${enc(branch)}`);
   }

@@ -1,5 +1,5 @@
 /** Pack data shared by server and browser (no server-only imports). */
-import type { Label, Library, Template } from "@labebal/core";
+import type { Label, Library, MockupSpec, Template } from "@labebal/core";
 import type { PackListing as Listing } from "../../db/schema";
 
 export type PackListing = Listing & { reviewId?: string };
@@ -11,7 +11,19 @@ export interface PackOverlay {
   items: Record<string, { pack: string; changed: boolean }>;
 }
 
-export type LibraryWithPacks = Library & { packs?: PackOverlay };
+/** An object for the Mockups screen that came with a pack. */
+export interface MockupView extends Omit<MockupSpec, "id" | "front"> {
+  /** Asset id of its picture (unique in the library). */
+  id: string;
+  /** Its id within the pack. */
+  key: string;
+  pack: string | null;
+  /** Portable asset URLs (core `assetUrl` adds the mount). */
+  image: string;
+  front?: string;
+}
+
+export type LibraryWithPacks = Library & { packs?: PackOverlay; mockups?: MockupView[] };
 
 export interface PackSourceView {
   id: string;
@@ -58,6 +70,8 @@ export interface InstalledPackView {
   skipped: string | null;
   /** Labels outside the pack that use its templates (hidden while it is disabled). */
   dependents: number;
+  /** This version has mockups that were not installed (it was installed by a labebal without them). */
+  missingMockups: boolean;
 }
 
 export interface PacksView {

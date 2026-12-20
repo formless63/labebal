@@ -1,14 +1,15 @@
 "use client";
 /**
- * Quick print boards: a saved set of labels, each at its own size, that print
+ * Boards: a saved set of labels, each at its own size, that print
  * with one tap (packing orders, restocking a parts cabinet...). The tile goes
  * to the connected printer that takes its size; taps while a printer is busy
  * wait their turn. Routes: /boards and /boards/<id> (bookmarkable on a packing station).
  */
-import { useEffect, useMemo, useState } from "react";
-import { IconArrowDown, IconArrowLeft, IconArrowUp, IconCheck, IconFolder, IconLayoutDashboard, IconLetterCase, IconLoader2, IconPencil, IconPlus, IconTrash, IconX } from "@tabler/icons-react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { IconArrowDown, IconArrowLeft, IconArrowUp, IconCheck, IconFolder, IconLayoutDashboard, IconLetterCase, IconLoader2, IconPencil, IconPencilPlus, IconPlus, IconTrash, IconX } from "@tabler/icons-react";
 import { toast } from "sonner";
 import { allSizes, findPrinter, sizeById, type Label, type LabelSize, type Library } from "@labebal/core";
+import { PRINT } from "../../components/nav";
 import { cn } from "../../lib/utils";
 import { Link, useParams, useRouter, useSearchParams } from "../../lib/router";
 import { useLibrary } from "../labels/api";
@@ -62,7 +63,7 @@ export function BoardsPage() {
   const params = useSearchParams();
   const router = useRouter();
   const { data: lib, error } = useLibrary();
-  const { data: boards, isLoading } = useBoards();
+  const { data: boards, isLoading, error: boardsError } = useBoards();
   const { create } = useBoardActions();
   const canEdit = useCan("editor");
   const board = boards?.find((b) => b.id === openId);
@@ -80,7 +81,13 @@ export function BoardsPage() {
   let body: React.ReactNode;
   if (isLoading || (!lib && !error)) body = <p className="text-muted-foreground">Loading…</p>;
   else if (!lib) body = <p className="text-destructive">Could not load labels: {String(error)}</p>;
-  else if (openId && !board) body = <p className="p-4 text-center text-muted-foreground">This board no longer exists.</p>;
+  else if (!boards) body = <p className="text-destructive">Could not load boards: {String(boardsError)}</p>;
+  else if (openId && !board)
+    body = (
+      <p className="p-4 text-center text-muted-foreground">
+        This board no longer exists. <Link href="/boards?all" className="underline">All boards</Link>
+      </p>
+    );
   else if (board)
     body = editing ? (
       <div className="mx-auto max-w-3xl">
@@ -103,15 +110,18 @@ export function BoardsPage() {
       <div className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h1 className="text-xl font-semibold">Boards</h1>
-          {canEdit && (
-            <Button onClick={() => void add()} disabled={create.isPending}>
-              <IconPlus /> New board
-            </Button>
-          )}
+          <div className="flex flex-wrap gap-2">
+            <OneOffLink named />
+            {canEdit && (
+              <Button onClick={() => void add()} disabled={create.isPending}>
+                <IconPlus /> New board
+              </Button>
+            )}
+          </div>
         </div>
         {!boards?.length && (
           <p className="rounded-xl border border-dashed p-4 text-sm text-muted-foreground">
-            A board is a set of labels you print often, each at its own size. Open it and tap a label to print it straight away: handy while packing orders or restocking drawers.
+            A board is a set of labels you print often, each at its own size. Open it and tap a label to print it straight away: handy while packing orders or restocking drawers. <Link href={PRINT} className="underline">Print</Link> has every label.
           </p>
         )}
         <ul className="grid gap-2" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(min(260px, 100%), 1fr))" }}>
@@ -140,6 +150,18 @@ export function BoardsPage() {
     <div className="min-h-0 flex-1 overflow-y-auto">
       <div className="mx-auto max-w-[1800px] p-3 sm:p-4">{body}</div>
     </div>
+  );
+}
+
+/** Boards are where phones start, so a label that is on none of them is one tap away too. */
+function OneOffLink({ named }: { named?: boolean }) {
+  if (!useCan("printer")) return null;
+  return (
+    <Button asChild variant="outline" size={named ? "default" : "icon-sm"} title="Write and print a label without adding it to the library">
+      <Link href="/one-off" aria-label="New one-off">
+        <IconPencilPlus /> {named && "New one-off"}
+      </Link>
+    </Button>
   );
 }
 
@@ -186,7 +208,9 @@ function BoardView({ lib, board, onBack, onEdit }: { lib: Library; board: Board;
 
   const [tileSize, setTileSize] = useTileSize();
   const [names, setNames] = useShowNames();
-  const px = TILE_PX[tileSize];
+  const [list, width] = useWidth();
+  // Two columns on a phone, so tiles there can be narrower than their size says.
+  const px = Math.min(TILE_PX[tileSize], width * 0.45 || Infinity);
 
   return (
     <div className="space-y-3">
@@ -194,7 +218,7 @@ function BoardView({ lib, board, onBack, onEdit }: { lib: Library; board: Board;
         <Button variant="ghost" size="icon" aria-label="All boards" onClick={onBack}>
           <IconArrowLeft />
         </Button>
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-1 basis-60">
           <h1 className="truncate text-lg leading-tight font-semibold">{board.name}</h1>
           {board.notes && <p className="truncate text-xs text-muted-foreground">{board.notes}</p>}
         </div>
@@ -208,6 +232,7 @@ function BoardView({ lib, board, onBack, onEdit }: { lib: Library; board: Board;
         <Button size="sm" variant={names ? "secondary" : "ghost"} aria-pressed={names} onClick={() => setNames(!names)} title="Show label names">
           <IconLetterCase /> Names
         </Button>
+        <OneOffLink />
         {onEdit && (
           <Button size="sm" variant="outline" onClick={onEdit}>
             <IconPencil /> Edit
@@ -220,7 +245,7 @@ function BoardView({ lib, board, onBack, onEdit }: { lib: Library; board: Board;
       </div>
       <StoppedRuns lib={lib} />
       {!board.tiles.length && <p className="rounded-xl border border-dashed p-4 text-center text-muted-foreground">No labels on this board yet.{onEdit ? " Press Edit to add some." : ""}</p>}
-      <ul className="grid gap-2" style={{ gridTemplateColumns: `repeat(auto-fill, minmax(min(${px}px, 45%), 1fr))` }}>
+      <ul ref={list} className="grid gap-2" style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${px}px, 1fr))` }}>
         {board.tiles.map((tile, i) => {
           const label = lib.labels.find((l) => l.id === tile.labelId);
           const size = sizeById(tile.sizeId);
@@ -306,6 +331,19 @@ const useTileSize = () => useStored<TileSize>("labebal.board.tile", "m", ["s", "
 function useShowNames(): [boolean, (v: boolean) => void] {
   const [v, set] = useStored("labebal.board.names", "on", ["on", "off"] as const);
   return [v === "on", (b) => set(b ? "on" : "off")];
+}
+
+function useWidth() {
+  const ref = useRef<HTMLUListElement>(null);
+  const [width, setWidth] = useState(0);
+  useLayoutEffect(() => {
+    if (!ref.current) return;
+    setWidth(ref.current.clientWidth);
+    const ro = new ResizeObserver(([e]) => setWidth(e.contentRect.width));
+    ro.observe(ref.current);
+    return () => ro.disconnect();
+  }, []);
+  return [ref, width] as const;
 }
 
 function TilePreview({ lib, label, size, box }: { lib: Library; label?: Label; size?: LabelSize; box: { w: number; h: number } }) {

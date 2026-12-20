@@ -105,5 +105,11 @@ and other people get your updates.
 
 ![A label mocked up on a parts drawer](/screens/mockups-light.png)
 
-**Mockups** show labels at true size on a drawer, box, bag or cable, on the stock
-and ribbon you chose. Download the picture for a listing or a document.
+Choose **Mockup** on a label, or after ticking several, to see them at true size
+on a drawer, box, bag or cable, on the stock and ribbon you chose. Download the
+picture for a listing or a document.
+
+[Packs](/packs#mockups) can add their own objects, for example a wall plate for
+switch labels. They are listed under the pack's name, and a label from that pack
+opens on its object. To link straight to one, add `?scene=wall-plate` to the
+Mockups address.

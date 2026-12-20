@@ -8,6 +8,7 @@
  *     labels/*.csv|json      labels; CSV = one row per label, one column per field
  *     datasets/*.json        core `Dataset` JSON
  *     assets/*, fonts/*      images / SVG icons / font files
+ *     mockups/*              pictures of objects the labels go on (Mockups screen)
  *
  * A collection (`labebal-packs.json`) lists several packs so one repo can
  * hold many that people pick from. A bundle is one self-contained JSON file
@@ -21,6 +22,7 @@ import Papa from "papaparse";
 import { z } from "zod";
 import { slugify, type Dataset } from "./data";
 import { BUILTIN_FONTS, SYSTEM_FONTS } from "./fonts";
+import { sizeById } from "./media";
 import { fromBase64, toBase64 } from "./png";
 import type { Label, Template } from "./schema";
 import { templateAssetRefs, type SharedAsset } from "./share";
@@ -42,6 +44,32 @@ const relPath = z
   .refine((p) => !/^[a-z][a-z0-9+.-]*:/i.test(p) && !p.startsWith("/") && !p.includes("\\"), "must be a relative path with / separators");
 
 const pixelSchema = z.object({ pxPerEm: z.number().positive(), linePx: z.number().positive() });
+
+const mm = z.number().positive().max(2000);
+const mockupFields = {
+  id: z
+    .string()
+    .max(64)
+    .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, "lowercase letters and digits, joined by single dashes")
+    .describe("Stable id within the pack (`/mockups?scene=<id>`)."),
+  name: z.string().min(1).max(200),
+  description: z.string().max(500).optional(),
+  widthMm: mm.describe("Real width of the whole picture, mm."),
+  heightMm: mm.describe("Real height of the whole picture, mm."),
+  size: z.string().min(1).describe("Label size id shown first, e.g. `m2-40x30`."),
+  label: z
+    .object({
+      x: z.number().describe("Label centre from the left edge of the picture, mm."),
+      y: z.number().describe("Label centre from the top edge of the picture, mm."),
+      rotation: z.number().min(-360).max(360).optional().describe("Degrees clockwise."),
+    })
+    .describe("Where the label goes."),
+  maxLabel: z.object({ widthMm: mm, heightMm: mm }).optional().describe("Biggest label that fits the spot (before rotation), mm. Bigger ones get a hint."),
+};
+
+/** What the library keeps about a mockup (`meta.mockup` of its picture). `front` is the overlay's asset id. */
+export const mockupSpecSchema = z.object({ ...mockupFields, front: z.string().optional() });
+export type MockupSpec = z.output<typeof mockupSpecSchema>;
 
 export const packManifestSchema = z
   .object({
@@ -97,6 +125,16 @@ export const packManifestSchema = z
         }),
       )
       .default([]),
+    mockups: z
+      .array(
+        z.object({
+          ...mockupFields,
+          image: relPath.describe("The object, seen straight on: PNG or WebP with a transparent background (flat SVG shapes work too). 24 px per mm is sharp in every export."),
+          front: relPath.optional().describe("Optional picture of the same size drawn over the label, e.g. a clear cover."),
+        }),
+      )
+      .default([])
+      .describe("Objects for the Mockups screen."),
   })
   .describe("labebal pack manifest (labebal-pack.json).");
 
@@ -142,7 +180,7 @@ export interface ResolvedPack {
   templates: Template[];
   labels: Label[];
   datasets: Dataset[];
-  /** Images, icons and fonts (kind "font", meta `{ family, pixel? }`). Empty when loaded without assets. */
+  /** Images, icons, fonts (kind "font", meta `{ family, pixel? }`) and mockup pictures (kind "mockup"). Without bytes when loaded without assets. */
   assets: SharedAsset[];
   /** Item key (`template:<id>`...) -> file it came from, for error messages. */
   files: Record<string, string>;
@@ -222,6 +260,8 @@ const MIME: Record<string, string> = {
 export const mimeFor = (path: string) => MIME[ext(path)] ?? "application/octet-stream";
 
 export const defaultAssetId = (packId: string, path: string) => `pa-${slugify(packId)}-${slugify(baseName(path).replace(/\.[^.]*$/, ""))}`;
+/** Library asset id of a mockup's picture; its front layer adds `--front` (never part of a mockup id). */
+export const mockupAssetId = (packId: string, id: string) => `pm-${slugify(packId)}-${id}`;
 export const defaultFontId = (packId: string, family: string) => `pf-${slugify(packId)}-${slugify(family)}`;
 
 /* ------------------------------------------------------------- labels */
@@ -460,6 +500,17 @@ export async function loadPack(manifestUrl: string, reader: PackReader, opts: Lo
     const data = opts.withAssets ? await readBytes(reader, resolvePackPath(manifestUrl, f.path), f.path) : new Uint8Array();
     assets.push({ id, name: baseName(f.path), kind: "font", mime: mimeFor(f.path), meta, data });
   }
+  for (const { image, front, ...spec } of m.mockups) {
+    const id = mockupAssetId(m.id, spec.id);
+    const frontId = `${id}--front`;
+    const add = async (assetId: string, name: string, path: string, meta: Record<string, unknown>) => {
+      files[`asset:${assetId}`] = path;
+      const data = opts.withAssets ? await readBytes(reader, resolvePackPath(manifestUrl, path), path) : new Uint8Array();
+      assets.push({ id: assetId, name, kind: "mockup", mime: mimeFor(path), meta: { ...meta, pack: m.id, path }, data });
+    };
+    await add(id, spec.name, image, { mockup: { ...spec, ...(front ? { front: frontId } : {}) } satisfies MockupSpec });
+    if (front) await add(frontId, `${spec.name} (front)`, front, { mockupFront: id });
+  }
 
   return { manifest: m, templates, labels, datasets, assets, files, warnings };
 }
@@ -576,6 +627,39 @@ export function parsePackBundle(doc: unknown, opts: LoadPackOptions = {}): Resol
 
 /* ------------------------------------------------------------- checks */
 
+/** Picture types a mockup may use: the ones that can be transparent. */
+export const MOCKUP_MIME = /^image\/(png|webp|svg\+xml)$/;
+
+/** Space a label takes once turned, mm. */
+function turnedSize(s: { widthMm: number; heightMm: number }, rotation = 0) {
+  const a = (rotation * Math.PI) / 180;
+  const c = Math.abs(Math.cos(a)), n = Math.abs(Math.sin(a));
+  return { w: s.widthMm * c + s.heightMm * n, h: s.widthMm * n + s.heightMm * c };
+}
+
+/** Whether a label size goes on a mockup's label spot (always when it states no limit). */
+export const fitsMockup = (size: { widthMm: number; heightMm: number }, m: Pick<MockupSpec, "maxLabel">) =>
+  !m.maxLabel || (size.widthMm <= m.maxLabel.widthMm + 0.01 && size.heightMm <= m.maxLabel.heightMm + 0.01);
+
+/** Mockup placement and file types (the pictures themselves are checked by `pnpm packs check`). */
+function checkMockup(m: PackManifest["mockups"][number]): PackIssue[] {
+  const issues: PackIssue[] = [];
+  const say = (level: PackIssue["level"], message: string) => issues.push({ level, file: m.image, message: `mockup "${m.name}": ${message}` });
+  for (const p of [m.image, m.front]) if (p && !MOCKUP_MIME.test(mimeFor(p))) say("error", `${p} must be a PNG, WebP or SVG`);
+  const inside = (s: { widthMm: number; heightMm: number }) => {
+    const t = turnedSize(s, m.label.rotation);
+    return m.label.x - t.w / 2 >= -0.01 && m.label.y - t.h / 2 >= -0.01 && m.label.x + t.w / 2 <= m.widthMm + 0.01 && m.label.y + t.h / 2 <= m.heightMm + 0.01;
+  };
+  const size = sizeById(m.size);
+  if (!size) say("warning", `label size "${m.size}" is not known here`);
+  else {
+    if (!inside(size)) say("error", `a ${size.widthMm} × ${size.heightMm} mm label at ${m.label.x}, ${m.label.y} reaches outside the ${m.widthMm} × ${m.heightMm} mm picture`);
+    if (!fitsMockup(size, m)) say("error", `its own label size "${m.size}" is bigger than maxLabel`);
+  }
+  if (m.maxLabel && !inside(m.maxLabel)) say("warning", "maxLabel reaches outside the picture");
+  return issues;
+}
+
 /** Font families usable without a pack font. */
 const knownFamilies = () => new Set([...BUILTIN_FONTS.map((f) => f.family), ...SYSTEM_FONTS]);
 
@@ -625,6 +709,7 @@ export function checkPack(p: ResolvedPack, o: { extraFonts?: string[] } = {}): P
     for (const f of refs.fonts) if (!fonts.has(f)) issues.push({ level: "warning", file: file(`template:${t.id}`), message: `template "${t.name}" uses font "${f}", which is neither built in nor in this pack's fonts` });
     for (const a of refs.assetIds) if (!assetIds.has(a)) issues.push({ level: "warning", file: file(`template:${t.id}`), message: `template "${t.name}" uses asset "${a}", which is not in this pack's assets` });
   }
+  for (const m of p.manifest.mockups) issues.push(...checkMockup(m));
   for (const w of p.warnings) issues.push({ level: "warning", message: w });
   return issues;
 }
@@ -900,7 +985,7 @@ export interface PackFile {
 
 /**
  * Files of a pack folder (manifest + templates/*.json + labels/*.csv +
- * datasets/*.json + assets/fonts) from library items: "Export as pack" in the
+ * datasets/*.json + assets / fonts / mockups) from library items: "Export as pack" in the
  * app, ready to commit to a git repo.
  */
 export function packFiles(meta: Pick<PackManifest, "id" | "name" | "version"> & Partial<PackManifest>, items: { templates: Template[]; labels: Label[]; datasets?: Dataset[]; assets?: SharedAsset[] }): PackFile[] {
@@ -951,7 +1036,9 @@ export function packFiles(meta: Pick<PackManifest, "id" | "name" | "version"> & 
       files.push({ path: p, data: JSON.stringify(rest, null, 2) + "\n" });
     }
   }
+  const mockupIds = new Set<string>();
   for (const a of items.assets ?? []) {
+    if (a.kind === "mockup") continue;
     const extn = ext(a.name) || Object.entries(MIME).find(([, v]) => v === a.mime)?.[0] || "bin";
     if (a.kind === "font") {
       const family = String(a.meta.family ?? a.name.replace(/\.[^.]*$/, ""));
@@ -964,6 +1051,21 @@ export function packFiles(meta: Pick<PackManifest, "id" | "name" | "version"> & 
       (m.assets ??= []).push({ path: p, id: a.id, ...(a.kind === "icon" ? { kind: "icon" as const } : {}), name: a.name, ...(Array.isArray(a.meta.keywords) ? { keywords: a.meta.keywords as string[] } : {}) });
       files.push({ path: p, data: a.data });
     }
+  }
+  for (const a of (items.assets ?? []).filter((x) => x.kind === "mockup")) {
+    const r = mockupSpecSchema.safeParse(a.meta.mockup);
+    if (!r.success) continue; // a front layer (written with its mockup)
+    const { front: frontId, ...spec } = r.data;
+    let id = spec.id;
+    for (let k = 2; mockupIds.has(id); k++) id = `${spec.id}-${k}`; // two packs may use the same id
+    mockupIds.add(id);
+    const put = (name: string, x: SharedAsset) => {
+      const path = unique("mockups", name, Object.entries(MIME).find(([, v]) => v === x.mime)?.[0] ?? "bin");
+      files.push({ path, data: x.data });
+      return path;
+    };
+    const front = items.assets!.find((x) => x.id === frontId);
+    (m.mockups ??= []).push({ ...spec, id, image: put(id, a), ...(front ? { front: put(`${id}-front`, front) } : {}) });
   }
   files.unshift({ path: PACK_MANIFEST, data: JSON.stringify(m, null, 2) + "\n" });
   return files;

@@ -5,7 +5,8 @@
  * Framework-free (no React / DOM beyond a 2D context) so it can render
  * headlessly and be reused elsewhere.
  */
-import { cornerRadiusMm, createCanvas, labelPixels, paintInk, paintStock, rng, type LabelSize, type PrinterProfile, type Swatch } from "@labebal/core";
+import { cornerRadiusMm, createCanvas, labelPixels, paintInk, paintStock, rng, sizeById, type LabelSize, type PrinterProfile, type Swatch } from "@labebal/core";
+import type { MockupView } from "../packs/types";
 
 type Ctx = CanvasRenderingContext2D;
 
@@ -22,8 +23,15 @@ export interface SceneOptions {
   material: Swatch;
   ribbon: Swatch;
   background: Background;
-  /** Images a scene may use (photos), keyed by scene asset name. */
-  images?: Record<string, CanvasImageSource | undefined>;
+  /** Images a scene may use (photos), keyed by scene asset name; null when one could not be loaded. */
+  images?: Record<string, CanvasImageSource | null | undefined>;
+}
+
+/** Label centre in scene mm, and how far it is turned (degrees clockwise). */
+export interface Slot {
+  cx: number;
+  cy: number;
+  rotation?: number;
 }
 
 export interface Scene {
@@ -37,7 +45,9 @@ export interface Scene {
   /** Asset images the scene needs (URL by name), loaded by the page. */
   assets?: Record<string, string>;
   /** Label centre (mm, scene coordinates) for a given label size. */
-  slot: (size: LabelSize) => { cx: number; cy: number };
+  slot: (size: LabelSize) => Slot;
+  /** Biggest label the spot takes, mm. */
+  maxLabel?: { widthMm: number; heightMm: number };
   /**
    * Background object, drawn in mm units. Cached per (scene, k, seed,
    * background, loaded assets), so it must not depend on anything else in `o`.
@@ -46,7 +56,7 @@ export interface Scene {
   /** Optional overlay after the label (e.g. clear window cover), mm units. */
   front?: (ctx: Ctx, o: SceneOptions, size: LabelSize, seed: number, k: number) => void;
   /** Custom label placement (e.g. wrapped around a cable); default = flat label. */
-  label?: (ctx: Ctx, art: LabelArt, o: SceneOptions, at: { cx: number; cy: number }, k: number, light: number, seed: number) => void;
+  label?: (ctx: Ctx, art: LabelArt, o: SceneOptions, at: Slot, k: number, light: number, seed: number) => void;
 }
 
 /* ----------------------------------------------------------------- helpers */
@@ -138,7 +148,7 @@ function withShadow(ctx: Ctx, k: number, blurMm: number, offMm: number, alpha: n
  * Flat label: drop shadow, stock (finish, corner radius) and ink in the
  * printable band. Drawn in output pixels for crisp dots.
  */
-export function drawFlatLabel(ctx: Ctx, art: LabelArt, o: SceneOptions, at: { cx: number; cy: number }, k: number, light: number, seed: number) {
+export function drawFlatLabel(ctx: Ctx, art: LabelArt, o: SceneOptions, at: Slot, k: number, light: number, seed: number) {
   const { size, printer, dots } = art;
   const m = ctx.getTransform();
   ctx.save();
@@ -146,6 +156,12 @@ export function drawFlatLabel(ctx: Ctx, art: LabelArt, o: SceneOptions, at: { cx
   const cx = m.a * at.cx + m.c * at.cy + m.e, cy = m.b * at.cx + m.d * at.cy + m.f;
   const w = size.widthMm * k, h = size.heightMm * k, r = cornerRadiusMm(size) * k;
   const b = { x: Math.round(cx - w / 2), y: Math.round(cy - h / 2), w: Math.round(w), h: Math.round(h), r };
+  if (at.rotation) {
+    // About a whole pixel, so quarter turns keep the dots on the pixel grid.
+    ctx.translate(Math.round(cx), Math.round(cy));
+    ctx.rotate((at.rotation * Math.PI) / 180);
+    ctx.translate(-Math.round(cx), -Math.round(cy));
+  }
   const clear = o.material.finish === "clear";
   if (!clear)
     withShadow(ctx, 1, 0.5 * k, 0.18 * k, 0.45, () => {
@@ -393,7 +409,7 @@ function drawCable(ctx: Ctx, o: SceneOptions, seed: number, k: number) {
   ctx.fillRect(0, CABLE_Y - 3, 80, 6);
 }
 
-function cableLabel(ctx: Ctx, art: LabelArt, o: SceneOptions, at: { cx: number; cy: number }, k: number, light: number, seed: number) {
+function cableLabel(ctx: Ctx, art: LabelArt, o: SceneOptions, at: Slot, k: number, light: number, seed: number) {
   // Flag hanging from the cable, plus the wrap around the cable.
   drawFlatLabel(ctx, art, o, at, k, light, seed);
   const w = art.size.widthMm;
@@ -524,7 +540,45 @@ export const SCENES: Scene[] = [
   },
 ];
 
-export const sceneById = (id: string) => SCENES.find((s) => s.id === id) ?? SCENES[0];
+/**
+ * An object that came with a pack: its picture (transparent background, its
+ * own shadow) over the chosen background, the label, then the optional front
+ * layer. Pictures are keyed by URL, so a pack update is not served from the cache.
+ */
+export function packScene(m: MockupView): Scene {
+  const layer = (ctx: Ctx, o: SceneOptions, url: string) => {
+    const img = o.images?.[url];
+    if (!img) return;
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(img, 0, 0, m.widthMm, m.heightMm);
+  };
+  const { image, front } = m;
+  return {
+    id: m.id,
+    name: m.name,
+    description: m.description ?? "",
+    sizeId: m.size,
+    widthMm: m.widthMm,
+    heightMm: m.heightMm,
+    maxLabel: m.maxLabel,
+    assets: front ? { [image]: image, [front]: front } : { [image]: image },
+    slot: () => ({ cx: m.label.x, cy: m.label.y, rotation: m.label.rotation }),
+    back: (ctx, o, seed, k) => {
+      background(ctx, o, m.widthMm, m.heightMm, k, seed + 13);
+      layer(ctx, o, image);
+    },
+    ...(front ? { front: (ctx: Ctx, o: SceneOptions) => layer(ctx, o, front) } : {}),
+  };
+}
+
+/** A pack's mockup for a label: of several, the one whose own label size is closest to the design. */
+export function mockupForLabel(mockups: MockupView[], design?: { w: number; h: number }): MockupView | undefined {
+  const off = (m: MockupView) => {
+    const s = sizeById(m.size);
+    return design && s ? Math.abs(s.widthMm - design.w) + Math.abs(s.heightMm - design.h) : 0;
+  };
+  return [...mockups].sort((a, b) => off(a) - off(b))[0];
+}
 
 /** Gap between objects in a row, mm. */
 export const ROW_GAP_MM = 4;

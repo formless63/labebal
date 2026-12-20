@@ -3,9 +3,11 @@ import { sanitizeSvg } from "@labebal/core";
 import { getDb } from "../db";
 import { assets } from "../db/schema";
 
-/** `icon`: sanitised SVGs used as `custom:<id>` icons. */
-export type AssetKind = "image" | "font" | "icon";
-export const ASSET_KINDS: readonly AssetKind[] = ["image", "font", "icon"];
+/** `icon`: sanitised SVGs used as `custom:<id>` icons. `mockup`: object pictures, only ever installed with a pack. */
+export type AssetKind = "image" | "font" | "icon" | "mockup";
+export type UploadKind = Exclude<AssetKind, "mockup">;
+export const UPLOAD_KINDS: readonly UploadKind[] = ["image", "font", "icon"];
+export const ASSET_KINDS: readonly AssetKind[] = [...UPLOAD_KINDS, "mockup"];
 export interface AssetInfo {
   id: string;
   name: string;
@@ -17,7 +19,7 @@ export interface AssetInfo {
 }
 
 const MAX_BYTES = 8 * 1024 * 1024;
-const ALLOWED: Record<AssetKind, RegExp> = {
+const ALLOWED: Record<UploadKind, RegExp> = {
   image: /^image\/(png|jpeg|gif|webp|svg\+xml|bmp)$/,
   font: /^(font\/(ttf|otf|woff2?)|application\/(x-font-ttf|x-font-otf|font-woff|octet-stream))$/,
   icon: /^image\/svg\+xml$/,
@@ -39,7 +41,7 @@ export async function getAsset(id: string) {
   return row;
 }
 
-export async function createAsset(file: File, kind: AssetKind, meta: Record<string, unknown> = {}) {
+export async function createAsset(file: File, kind: UploadKind, meta: Record<string, unknown> = {}) {
   if (file.size > MAX_BYTES) throw new Error("file too large (max 8 MB)");
   const svgName = /\.svg$/i.test(file.name);
   const mime = (kind === "icon" && svgName ? "image/svg+xml" : file.type) || (kind === "font" ? "font/ttf" : "application/octet-stream");

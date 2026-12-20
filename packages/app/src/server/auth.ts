@@ -24,7 +24,7 @@ export async function authenticate(req: Request): Promise<{ ok: true; token: Tok
   if (!featureOn("apiTokens")) return { ok: false, res: unauthorized("API access is not available here.") };
   const h = req.headers.get("authorization") ?? "";
   const m = /^Bearer\s+(\S+)\s*$/i.exec(h);
-  if (!m) return { ok: false, res: unauthorized("Missing bearer token. Create one in Settings > API access.") };
+  if (!m) return { ok: false, res: unauthorized("Missing bearer token. Create one in Settings > Integrations.") };
   const token = await verifyToken(m[1]);
   if (!token) return { ok: false, res: unauthorized("Invalid or revoked token.") };
   return { ok: true, token };

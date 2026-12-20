@@ -214,9 +214,9 @@ export function LabelEditor({ lib, label }: { lib: Library; label: Label }) {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <Button variant="outline" asChild>
+          <Button variant="outline" asChild title="See the label on a product">
             <Link href={`/mockups?label=${encodeURIComponent(label.id)}&size=${size.id}`}>
-              <IconPhoto /> View on product
+              <IconPhoto /> Mockup
             </Link>
           </Button>
           <Button

@@ -295,7 +295,7 @@ export function BoundTextInput({ value, onChange, multiline = true, label }: { v
               <span className="max-w-40 truncate">{teamValues[k] || k}</span> <span className="ml-auto font-mono text-[10px] text-muted-foreground">{`{{team:${k}}}`}</span>
             </DropdownMenuItem>
           ))}
-          {!Object.keys(teamValues).length && <DropdownMenuItem disabled>None yet (Settings &gt; Team values)</DropdownMenuItem>}
+          {!Object.keys(teamValues).length && <DropdownMenuItem disabled>None yet (Settings &gt; Library)</DropdownMenuItem>}
           <DropdownMenuSeparator />
           <DropdownMenuLabel>Links (for QR codes)</DropdownMenuLabel>
           {linkTokens(t).map((k) => (

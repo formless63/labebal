@@ -14,7 +14,7 @@ is a quick way to try the screen with the same printer.
 1. In **Boards**, create a board. Add labels, set each size and quantity, and
    save. Start with one copy per tile and use the stock loaded in the printer.
    Use [Print](./print) for jobs that need questions, numbering or proof review.
-2. As an administrator, open **Stations → New station**. Give the screen a
+2. As an administrator, open **Stations** and choose **New station**. Give the screen a
    name, choose its board, printer and maximum number of columns. Try three
    columns on an 800 × 480 display. Narrow screens use fewer columns.
 3. Choose **Create station → Copy link**. Open the link directly on the

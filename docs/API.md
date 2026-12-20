@@ -15,7 +15,7 @@ the `/api/v1/` path, so machines can call it.
 
 ## Tokens
 
-Create one in **Settings > API access** (one per system, so you can revoke one
+Create one in **Settings > Integrations** (one per system, so you can revoke one
 without breaking the others). The token (`lbl_...`) is shown once; only a
 SHA-256 hash is stored. Revoking takes effect immediately.
 
@@ -120,7 +120,7 @@ add them to the print queue (or a stock run) and print.
 
 ## GET /api/v1/counters
 
-Persistent counters (Settings > Counters) and their current values. `?id=box`
+Persistent counters (Settings > Library > Counters) and their current values. `?id=box`
 for one counter.
 
 ```sh
@@ -143,7 +143,7 @@ right now (the start number when a day / week / month / year reset is due).
 Reserve numbers so another system (or a label printed elsewhere) never reuses
 a number the labels got. Reservations are atomic: concurrent calls and browser
 prints always get separate, gap-free blocks. The counter must exist (create it
-in Settings > Counters; the browser creates counters used in templates on their
+in Settings > Library > Counters; the browser creates counters used in templates on their
 first print).
 
 ```sh
@@ -170,7 +170,7 @@ unknown counter or a missing key. Each block is logged with source
 `api:<token name>` (shown under the counter in Settings).
 ## POST /api/v1/print-requests
 
-Ask for a print. The request waits in the **Inbox** (nav badge shows how many)
+Ask for a print. The request waits in the **Inbox** (the number on Settings shows how many)
 until someone at a browser approves it (the label goes into that browser's
 print queue, created first if needed) or rejects it. Nothing prints by itself.
 
@@ -203,7 +203,7 @@ lists recent requests. To be told instead of polling, use a webhook.
 
 ## Webhooks (outgoing)
 
-Settings > Webhooks: each URL gets a `POST` with a JSON body
+Settings > Integrations > Webhooks: each URL gets a `POST` with a JSON body
 `{"id": "whd-...", "event": "print", "createdAt": "...", "data": {...}}` on:
 
 | Event | `data` |
@@ -226,7 +226,7 @@ const ok = crypto.timingSafeEqual(Buffer.from(want), Buffer.from(req.headers["x-
 
 Any 2xx counts as delivered (10 s timeout, redirects not followed). Otherwise
 it is retried after 30 s, 2 min, 10 min, 1 h and 6 h, then marked failed
-(Settings shows recent deliveries with a Retry button). Retries run in the
+(Settings > Integrations shows recent deliveries with a Retry button). Retries run in the
 server process (see "Background jobs" below).
 
 ## Live data sources
@@ -271,7 +271,7 @@ upserts are idempotent; duplicate webhook retries are possible).
 | PUT / DELETE | `/api/templates/:id`, `/api/labels/:id` | Save / delete. |
 | GET | `/api/labels/:id` | Label page data (what `/l/:id` shows; viewers): `{ label, template, folder, fields: [{ key, label, value, href? }], url, recordUrl?, source?: { datasetId, datasetName, rowId, cells: [{ name, value, href? }] }, notes: { text, updatedBy, updatedAt } \| null, prints: [{ historyId, printedAt, who, printer, sizeName, qty }] }`. `url` uses `LABEBAL_PUBLIC_URL`, else the request origin (`x-forwarded-host` / `-proto` honoured); `recordUrl` is the template's record link filled with the label's values (only when it is an absolute http(s) URL). 404 when the label is gone. |
 | PUT | `/api/labels/:id/notes` | Editors: `{ notes }` ("" clears) -> `{ text, updatedBy, updatedAt }`. |
-| GET | `/api/config` | `{ publicUrl }`: `LABEBAL_PUBLIC_URL` or null (the browser then uses its own origin for `{{labelUrl}}`). |
+| GET | `/api/config` | `{ publicUrl, features: { backups, apiTokens } }`. `publicUrl`: `LABEBAL_PUBLIC_URL` or null (the browser then uses its own origin for `{{labelUrl}}`). `features`: what this install has switched on. |
 | GET / POST | `/api/datasets` | List (summaries with row counts) / create (rows included). |
 | GET | `/api/datasets/:id` | Metadata + `rowCount` (no rows); `?rows=all` returns the whole dataset with rows. |
 | PATCH | `/api/datasets/:id` | `{ name?, columns?, link? }` (`link: null` unlinks). Removing a column drops its cells. |
@@ -284,7 +284,7 @@ upserts are idempotent; duplicate webhook retries are possible).
 | PUT | `/api/datasets/:id/rows/:rowId/cells/:column` | Set one cell `{ value }`. |
 | POST | `/api/datasets/:id/labels` | Create / update one label per row: `{ rowIds: [] }`, `{ filter: { q, column?, excludeIds? } }`, or `{}` for all rows. |
 | GET / POST | `/api/runs`, PUT / DELETE `/api/runs/:id` | Stock runs. |
-| GET / POST | `/api/boards`, PUT / DELETE `/api/boards/:id` | Quick print boards: `{ id, name, notes, tiles: [{ labelId, sizeId, qty }] }` (editor to change). |
+| GET / POST | `/api/boards`, PUT / DELETE `/api/boards/:id` | Boards: `{ id, name, notes, tiles: [{ labelId, sizeId, qty }] }` (editor to change). |
 | GET / POST | `/api/history` | Print history (`?q=&source=&printer=&who=&from=&to=&before=&voided=exclude\|only&labelId=&limit=`; `who=-` = no name) / record a print (`who` = the browser's name from Settings > You). Items may carry `values` (resolved), `overrides` and `thumb` (1-bit PNG data URL, first 60 items); the server adds `templateVersion`. |
 | GET | `/api/history/people` | Names that printed, with job counts. |
 | GET | `/api/history/:id` | One entry; `?snapshot=1` adds `templates` (the template versions its items printed with, for "reprint as printed"). |
@@ -330,7 +330,7 @@ curl -X POST --data-binary @labebal.zip "$LABEBAL/api/backup/restore?mode=replac
 | GET / POST | `/api/sources`, `/api/sources/preview` | All live sources / try a source config without saving -> `{ total, columns, sample, warnings }`. |
 | GET / PUT / DELETE | `/api/sources/:datasetId` | A dataset's source (or `null`) / link or change (`headerValue` omitted = keep) / unlink. |
 | POST | `/api/sources/:datasetId/sync` | Sync now -> `{ ok, fetched, added, updated, removed, rows, newColumns, labels?, error? }`. |
-| GET | `/api/inbox?status=&before=&limit=`, `/api/inbox/count` | Print requests / `{ pending }` (nav badge). |
+| GET | `/api/inbox?status=&before=&limit=`, `/api/inbox/count` | Print requests / `{ pending }` (the number on Settings and its Inbox tab). |
 | POST | `/api/inbox/:id/approve`, `/api/inbox/:id/reject` | `{ qty?, who? }` -> `{ request, labelId, qty }` (the browser then enqueues) / `{ reason?, who? }`. |
 | GET / DELETE | `/api/inbox/:id` | One request / remove it from the list. |
 | GET / POST | `/api/webhooks` | `{ events, webhooks }` / create `{ name?, url, events? }` (returns the secret). |

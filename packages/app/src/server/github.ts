@@ -313,13 +313,13 @@ export async function patchAccount(scope: string, id: string, p: { commitEmail?:
  * account "reconnect" and throws a plain-language error.
  */
 export async function asAccount(acc: AccountRow, url: string, o: Omit<GhOptions, "token"> = {}): Promise<GhResponse> {
-  if (acc.status === "reconnect") throw new GithubError(`GitHub no longer accepts the sign-in for ${acc.login}. Reconnect it in Settings > Packs.`, 401);
+  if (acc.status === "reconnect") throw new GithubError(`GitHub no longer accepts the sign-in for ${acc.login}. Reconnect it in Settings > Library.`, 401);
   const r = await ghFetch(url, { ...o, token: acc.token });
   const db = await getDb();
   if (r.status === 401) {
     await db.update(githubAccounts).set({ status: "reconnect", lastError: "GitHub answered 401 (token revoked or expired)" }).where(eq(githubAccounts.id, acc.id));
     acc.status = "reconnect";
-    throw new GithubError(`GitHub no longer accepts the sign-in for ${acc.login}. Reconnect it in Settings > Packs.`, 401);
+    throw new GithubError(`GitHub no longer accepts the sign-in for ${acc.login}. Reconnect it in Settings > Library.`, 401);
   }
   // Cheap bookkeeping: at most once a minute.
   if (!acc.lastUsedAt || Date.now() - acc.lastUsedAt.getTime() > 60_000) {

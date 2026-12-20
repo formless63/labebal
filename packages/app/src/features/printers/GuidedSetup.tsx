@@ -5,6 +5,7 @@ import {
   allMaterials, findPrinter, labelInvert, matchRoll, sizeById, tapeWidthMm, thermalFor, usableSizes,
   type LabelPrinter, type PrinterProfile, type PrinterSnapshot,
 } from "@labebal/core";
+import { PRINT } from "../../components/nav";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { Link, useSearchParams } from "../../lib/router";
@@ -171,7 +172,7 @@ function SetupSteps({ p, primary, printer }: { p: Device; primary: boolean; prin
       </div>}
       {step === 4 && <Button size="sm" variant="outline" disabled={busy} onClick={() => setStep(3)}>Check alignment again</Button>}
       {step === 4 && ctx && <FirstPrint p={p} ctx={ctx} disabled={busy || !!issue} run={run} done={() => setStep(5)} />}
-      {step === 5 && <p role="status" className="flex items-center gap-2"><IconCheck /> First label printed. <Link className="underline" href="/quick">Quick print</Link></p>}
+      {step === 5 && <p role="status" className="flex items-center gap-2"><IconCheck /> First label printed. <Link className="underline" href="/boards">Boards</Link></p>}
       {(error || (!busy && step !== 2 && issue) || !size) && <p role="alert" className="text-destructive">{error || issue}</p>}
     </div>
   );
@@ -185,7 +186,7 @@ function FirstPrint({ p, ctx, disabled, run, done }: {
   const label = lib?.labels.find((l) => l.id === id) ?? lib?.labels[0];
   const template = lib?.templates.find((t) => t.id === label?.templateId);
   if (!lib) return <p>{error ? "Could not load labels." : "Loading labels…"}</p>;
-  if (!label) return <Link href="/" className="underline">Create your first label</Link>;
+  if (!label) return <Link href={PRINT} className="underline">Create your first label</Link>;
   return (
     <div className="flex flex-wrap items-center gap-3">
       <b>4. First label</b>

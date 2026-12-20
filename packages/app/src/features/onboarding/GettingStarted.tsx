@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import { IconArrowRight, IconCompass, IconX } from "@tabler/icons-react";
+import { PRINT } from "../../components/nav";
 import { Button } from "../../components/ui/button";
 import { Link, useSearchParams } from "../../lib/router";
 import { useMe } from "../auth/me-client";
@@ -25,7 +26,7 @@ interface Step {
 const steps: Step[] = [
   { id: "labels", title: "Pick a design", need: "viewer", hint: "Search by purpose in Templates and filter by printer and stock. On Print, choose a label and check its preview. A new library includes Label Muncher.", href: "/templates", action: "Browse templates" },
   { id: "print", title: "Print one label", need: "printer", hint: "Turn on your printer. In guided setup, connect it, confirm the loaded size and stock, then print a test pattern. Save the alignment and print one label. Inspect the output and check History. A successful network handoff alone cannot verify the physical label.", href: "/settings?setup=printer", action: "Set up printer" },
-  { id: "packs", title: "Try a community pack", need: "editor", hint: "Preview the Handling marks icon pack and choose which icons to share with the team. An admin can also review and install Handling labels in Packs.", href: "/settings?setup=packs", action: "Review packs" },
+  { id: "packs", title: "Try a community pack", need: "editor", hint: "Preview the Handling marks icon pack and choose which icons to share with the team. An admin can also review and install Handling labels in Packs.", href: "/settings/library#packs", action: "Review packs" },
   { id: "board", title: "Build a board", need: "editor", hint: "Create a board and add your most-used labels. Set each tile to the size in your printer and one copy. Save the board. Tapping a tile sends a real print.", href: "/boards?all", action: "Open boards" },
   { id: "station", title: "Set up a touchscreen", need: "admin", hint: "Create a station with that board and a network printer, or pair on the touchscreen after each restart. Copy its link to the dedicated screen. Use a printer-role account. Wait for Ready and check the stock before tapping a tile.", href: "/stations", action: "Manage stations" },
   { id: "rules", title: "Route a job", need: "admin", hint: "Choose a trigger and order the routes to station tiles. Preview the matching route and keep review enabled for your first job. Only network printers support unattended dispatch.", href: "/automation", action: "Open automation" },
@@ -104,8 +105,8 @@ function Checklist() {
           <div className="flex flex-wrap gap-2">
             <Button asChild><Link href={selected.href}>{selected.action} <IconArrowRight /></Link></Button>
             {selected.id === "print" && <Button asChild variant="outline"><Link href="/history">History</Link></Button>}
-            {selected.id === "labels" && <Button asChild variant="outline"><Link href="/">Open Print</Link></Button>}
-            {selected.id === "station" && <Button asChild variant="outline"><Link href="/settings?setup=network">Network printers</Link></Button>}
+            {selected.id === "labels" && <Button asChild variant="outline"><Link href={PRINT}>Open Print</Link></Button>}
+            {selected.id === "station" && <Button asChild variant="outline"><Link href="/settings#network">Network printers</Link></Button>}
             <Button variant="outline" onClick={() => {
               const next = new Set(done);
               if (next.has(selected.id)) next.delete(selected.id);

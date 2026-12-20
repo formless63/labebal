@@ -12,7 +12,7 @@ import { QueryClient } from "@tanstack/react-query";
 import { setAssetBase, setFontBase, setLabelUrlBase } from "@labebal/core";
 import { registerIconSource } from "./features/labels/icons-client";
 import { apiRoot, appBase, setBasePath } from "./lib/base";
-import { matchScreen, ParamsProvider, RouterProvider, usePathname, type RouterAdapter, type ScreenRoute } from "./lib/router";
+import { matchScreen, ParamsProvider, Redirect, RouterProvider, usePathname, useSearchParams, type RouterAdapter, type ScreenRoute } from "./lib/router";
 import { PortalContainerProvider } from "./lib/portal";
 import { cn } from "./lib/utils";
 
@@ -26,7 +26,7 @@ const StationPage = lazy(() => import("./features/kiosk/StationPage"));
 const StationsPage = lazy(() => import("./features/kiosk/StationsPage"));
 const AutomationPage = lazy(() => import("./features/automation/AutomationPage"));
 const Workspace = lazy(() => import("./features/labels/Workspace").then((m) => ({ default: m.Workspace })));
-const QuickPrint = lazy(() => import("./features/quick/QuickPrint").then((m) => ({ default: m.QuickPrint })));
+const StartPage = lazy(() => import("./features/start/StartPage").then((m) => ({ default: m.StartPage })));
 const OneOffPage = lazy(() => import("./features/one-off/OneOffPage").then((m) => ({ default: m.OneOffPage })));
 const TemplatesPage = lazy(() => import("./features/templates/TemplatesPage").then((m) => ({ default: m.TemplatesPage })));
 const EditorPage = lazy(() => import("./features/editor/EditorPage").then((m) => ({ default: m.EditorPage })));
@@ -39,9 +39,16 @@ const MockupsPage = lazy(() => import("./features/mockups/MockupsPage").then((m)
 const SettingsPage = lazy(() => import("./features/settings/SettingsPage").then((m) => ({ default: m.SettingsPage })));
 const LabelPage = lazy(() => import("./features/label-page/LabelPage").then((m) => ({ default: m.LabelPage })));
 
+/** Quick print is gone; Boards took over, and its older ?board=<id> links open that board. */
+function OldQuickPrint() {
+  const board = useSearchParams().get("board");
+  return <Redirect to={board ? `/boards/${encodeURIComponent(board)}` : "/boards"} />;
+}
+
 const SCREENS: ScreenRoute[] = [
-  { pattern: "/", render: () => <Workspace /> },
-  { pattern: "/quick", render: () => <QuickPrint /> },
+  { pattern: "/", render: () => <StartPage><Workspace /></StartPage> },
+  { pattern: "/print", render: () => <Workspace /> },
+  { pattern: "/quick", render: () => <OldQuickPrint /> },
   { pattern: "/one-off", render: () => <OneOffPage /> },
   { pattern: "/templates", render: () => <TemplatesPage /> },
   { pattern: "/templates/[id]", render: () => <EditorPage /> },
@@ -56,6 +63,7 @@ const SCREENS: ScreenRoute[] = [
   { pattern: "/inbox", render: () => <InboxPage /> },
   { pattern: "/mockups", render: () => <MockupsPage /> },
   { pattern: "/settings", render: () => <SettingsPage /> },
+  { pattern: "/settings/[tab]", render: () => <SettingsPage /> },
   { pattern: "/l/[id]", render: () => <LabelPage /> },
 ];
 

@@ -99,7 +99,7 @@ reconciliation see [Backups](DEPLOY.md#backups).
 | `publicUrl` | `LABEBAL_PUBLIC_URL`, else the request origin + `basePath` | Where label QR codes (`{{labelUrl}}`) point. |
 | `env` | `process.env` | Any `LABEBAL_*` setting from [deploy](DEPLOY.md), e.g. `{ LABEBAL_GITHUB_CLIENT_ID: "" }`. Wins over the environment. |
 | `jobs` | `"timer"` | `"host"` = no timer; call `runJobs()` yourself. |
-| `features.backups` | `true` | labebal's own backups (`/api/backup`, scheduled zips). Turn off when the platform backs up the database. |
+| `features.backups` | `true` | labebal's own backups (`/api/backup`, scheduled zips). Turn off when the platform backs up the database; Settings then has no Backup tab. |
 | `features.apiTokens` | `true` | labebal's API tokens for `/api/v1`. Turn off and pass `apiAuth` to use the host's API keys instead. |
 | `apiAuth(req)` | none | Checks a bearer token for `/api/v1/*`: return a user or null. |
 | `filesDir` | the package folder, or `node_modules/@labebal/app` under the working directory | Where `drizzle/`, `assets/` and `packs/` are. Set it when a bundler moves the server code and the working directory is somewhere else. |
@@ -125,6 +125,12 @@ export default function Labels() {
 labebal routes inside `basePath` itself (History API), so the host only needs a
 catch-all route that renders the component. In Next.js the page needs nothing
 else; it can stay a static page.
+
+Link your menu to `basePath` itself. It opens the start page an administrator
+chose under Settings → Printers → Start page (the Print screen until then), also
+when labebal is already open. The Print screen is always at `/print` under
+`basePath`, and a board at `/boards/<id>`. Addresses from before the tabs
+(`/quick`, `/settings#icons`) still work.
 
 | Prop | Default | |
 | --- | --- | --- |
@@ -195,8 +201,8 @@ packages as `.tgz` files. Point both at the same release, and override the copy
 ```json
 {
   "dependencies": {
-    "@labebal/core": "https://github.com/formless63/labebal/releases/download/v0.4.1/labebal-core-0.4.1.tgz",
-    "@labebal/app": "https://github.com/formless63/labebal/releases/download/v0.4.1/labebal-app-0.4.1.tgz"
+    "@labebal/core": "https://github.com/formless63/labebal/releases/download/v0.5.0/labebal-core-0.5.0.tgz",
+    "@labebal/app": "https://github.com/formless63/labebal/releases/download/v0.5.0/labebal-app-0.5.0.tgz"
   },
   "overrides": { "@labebal/core": "$@labebal/core" }
 }
@@ -209,7 +215,7 @@ for a dependency of a dependency unless told otherwise:
 ```yaml
 blockExoticSubdeps: false
 overrides:
-  "@labebal/core": https://github.com/formless63/labebal/releases/download/v0.4.1/labebal-core-0.4.1.tgz
+  "@labebal/core": https://github.com/formless63/labebal/releases/download/v0.5.0/labebal-core-0.5.0.tgz
 ```
 
 ## Versions
@@ -218,3 +224,7 @@ Both packages are released together with the same version number. Before 1.0, a
 minor version can change props, options or the template format; the release
 notes say so. Database migrations run by themselves and only go forward, so back
 up before updating.
+
+0.5.0 condenses labebal's own header to five items and makes the base path open the
+start page, so point host menus at `basePath`; the Print screen is now at
+`/print`. There is no database change.

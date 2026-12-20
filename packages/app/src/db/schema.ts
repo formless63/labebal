@@ -40,11 +40,11 @@ const bytea = customType<{ data: Buffer; driverData: Buffer | Uint8Array }>({
   fromDriver: (v) => Buffer.from(v),
 });
 
-/** Uploaded binary assets: images used in labels, user fonts, custom SVG icons. */
+/** Uploaded binary assets: images used in labels, user fonts, custom SVG icons, packs' mockup pictures. */
 export const assets = pgTable("label_assets", {
   id: text("id").primaryKey(),
   name: text("name").notNull(),
-  kind: text("kind").$type<"image" | "font" | "icon">().notNull(),
+  kind: text("kind").$type<"image" | "font" | "icon" | "mockup">().notNull(),
   mime: text("mime").notNull(),
   size: integer("size").notNull(),
   data: bytea("data").notNull(),
@@ -99,14 +99,14 @@ export const runs = pgTable("label_runs", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
-/** One button on a Quick print board: this label, printed at this size, this many at a time. */
+/** One button on a board: this label, printed at this size, this many at a time. */
 export interface BoardTile {
   labelId: string;
   sizeId: string;
   qty: number;
 }
 
-/** Quick print boards: a saved set of labels (each at its own size) that print with one tap. */
+/** Boards: a saved set of labels (each at its own size) that print with one tap. */
 export const boards = pgTable("label_boards", {
   id: text("id").primaryKey(),
   name: text("name").notNull(),
@@ -486,6 +486,8 @@ export interface PackListing {
   /** For previews and "pick labels" (small: no binaries). */
   templates: Template[];
   labels: Label[];
+  /** Objects for the Mockups screen (asset id + name); left out when the pack has none. */
+  mockups?: { id: string; name: string }[];
   warnings: string[];
 }
 

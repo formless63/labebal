@@ -8,6 +8,8 @@ import { IconDownload, IconLoader2, IconSearch, IconX } from "@tabler/icons-reac
 import { toast } from "sonner";
 import {
   SIZES,
+  assetUrl,
+  fitsMockup,
   labelPixels,
   materialById,
   preloadAssets,
@@ -33,7 +35,8 @@ import { isInverted, templateOf } from "../labels/context";
 import { useFontsReady } from "../labels/printer";
 import { useLabelStore } from "../labels/store";
 import { useSwatches } from "../labels/swatches";
-import { SCENES, clearMockupCache, mockupScale, renderMockup, sceneById, type Background, type LabelArt } from "./scenes";
+import { packOf } from "../packs/api";
+import { SCENES, clearMockupCache, mockupForLabel, mockupScale, packScene, renderMockup, type Background, type LabelArt, type Scene } from "./scenes";
 import { staticUrl } from "../../lib/base";
 
 const MAX_LABELS = 8;
@@ -54,9 +57,12 @@ function loadImage(url: string) {
     p = new Promise((res, rej) => {
       const img = new Image();
       img.onload = () => res(img);
-      img.onerror = rej;
-      // Bundled photos ("/mockups/...") are served from the module's static files.
-      img.src = url.startsWith("/mockups/") ? staticUrl(url) : url;
+      img.onerror = () => {
+        imageCache.delete(url); // the next visit tries again
+        rej(new Error("not loaded"));
+      };
+      // Bundled photos ("/mockups/...") are served from the module's static files, packs' pictures from the API.
+      img.src = url.startsWith("/mockups/") ? staticUrl(url) : assetUrl(url);
     });
     imageCache.set(url, p);
   }
@@ -88,10 +94,35 @@ export function MockupsPage() {
   const fontsReady = useFontsReady();
   const { materials, ribbons } = useSwatches();
 
-  const [sceneId, setSceneId] = useState("drawer");
-  const scene = sceneById(sceneId);
+  /** Chosen object (from the address or the list); null follows the first label. */
+  const [sceneId, setSceneId] = useState<string | null>(null);
   const [labelIds, setLabelIds] = useState<string[] | null>(null);
-  const [sizeId, setSizeId] = useState<string | null>(null);
+  /** Chosen label size; null = the object's own. One from a link gives way to an object it doesn't fit. */
+  const [sizeId, setSizeId] = useState<{ id: string; linked?: boolean } | null>(null);
+  const firstLabel = labelIds?.[0];
+  /** Built-in objects, then each pack's. */
+  const sceneGroups = useMemo(() => {
+    const groups: { name: string; scenes: Scene[] }[] = [{ name: "Built in", scenes: SCENES }];
+    for (const m of lib?.mockups ?? []) {
+      const name = lib?.packs?.packs.find((p) => p.id === m.pack)?.name ?? "Other";
+      const g = groups.find((x, i) => i > 0 && x.name === name);
+      if (g) g.scenes.push(packScene(m));
+      else groups.push({ name, scenes: [packScene(m)] });
+    }
+    return groups;
+  }, [lib?.mockups, lib?.packs]);
+  const scene = useMemo(() => {
+    const all = sceneGroups.flatMap((g) => g.scenes);
+    const byId = (id?: string | null) => (id ? all.find((s) => s.id === id) : undefined);
+    const mockups = lib?.mockups ?? [];
+    // The address may use a pack's own short id.
+    const chosen = byId(sceneId) ?? byId(mockups.find((m) => m.key === sceneId)?.id);
+    if (chosen) return chosen;
+    const label = lib?.labels.find((l) => l.id === firstLabel);
+    const pack = label && (packOf(lib, "label", label.id) ?? packOf(lib, "template", label.templateId));
+    const own = pack && mockupForLabel(mockups.filter((m) => m.pack === pack.id), templateOf(lib, label)?.design);
+    return byId(own?.id) ?? SCENES[0];
+  }, [sceneGroups, sceneId, lib, firstLabel]);
   const [material, setMaterial] = useState(settings.material === "white" ? "laser-gold" : settings.material);
   const [ribbon, setRibbon] = useState(settings.ribbon);
   const [invert, setInvert] = useState<InvertMode>("label");
@@ -99,11 +130,11 @@ export function MockupsPage() {
   const [trueScale, setTrueScale] = useState(false);
   const [zoom, setZoom] = useState(1);
   const [search, setSearch] = useState("");
-  const [images, setImages] = useState<Record<string, HTMLImageElement>>({});
+  const [images, setImages] = useState<Record<string, HTMLImageElement | null>>({});
   const [physical, setPhysical] = useState({ wMm: scene.widthMm, hMm: scene.heightMm });
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
-  // Preselect from ?label=…&size=… (link from the print workspace), else the workspace selection.
+  // Preselect from ?label=…&size=… (link from the print workspace) and ?scene=…, else the workspace selection.
   useEffect(() => {
     if (!lib || labelIds !== null) return;
     const q = new URLSearchParams(window.location.search);
@@ -112,23 +143,28 @@ export function MockupsPage() {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- one-time init once the library has loaded
     setLabelIds(wanted.length ? wanted : fallback);
     const sz = q.get("size");
-    if (sz && sizeById(sz)) setSizeId(sz);
+    if (sz && sizeById(sz)) setSizeId({ id: sz, linked: true });
+    setSceneId(q.get("scene"));
   }, [lib, labelIds, selectedInWorkspace]);
 
-  const size = sizeById(sizeId ?? scene.sizeId) ?? SIZES[0];
+  const wantedSize = sizeId && sizeById(sizeId.id);
+  const size = (wantedSize && (!sizeId.linked || fitsMockup(wantedSize, scene)) ? wantedSize : sizeById(scene.sizeId)) ?? SIZES[0];
   const printer = printerForSize(size);
   const chosen = useMemo(
     () => (labelIds ?? []).map((id) => lib?.labels.find((l) => l.id === id)).filter((l): l is Label => !!l),
     [labelIds, lib],
   );
 
-  // Scene assets (photo).
+  // Scene assets (photos, packs' pictures). Nothing is drawn until they are here.
+  const needed = Object.entries(scene.assets ?? {});
+  const loaded = needed.every(([name]) => images[name] !== undefined);
+  const broken = needed.some(([name]) => images[name] === null);
   useEffect(() => {
     for (const [name, url] of Object.entries(scene.assets ?? {})) {
-      if (images[name]) continue;
+      if (images[name] !== undefined) continue;
       loadImage(url)
-        .then((img) => setImages((m) => ({ ...m, [name]: img })))
-        .catch(() => toast.error(`Could not load ${url}`));
+        .then((img) => setImages((m) => (m[name] ? m : { ...m, [name]: img })))
+        .catch(() => setImages((m) => (m[name] === null ? m : { ...m, [name]: null })));
     }
   }, [scene, images]);
 
@@ -172,6 +208,7 @@ export function MockupsPage() {
   useEffect(() => {
     if (!lib || !canvasRef.current) return;
     setDrawing(true);
+    if (!loaded) return;
     const timer = window.setTimeout(() => {
       const canvas = canvasRef.current;
       if (!canvas) return;
@@ -183,7 +220,7 @@ export function MockupsPage() {
       setDrawing(false);
     }, 30);
     return () => window.clearTimeout(timer);
-  }, [lib, scene, arts, options]);
+  }, [lib, scene, arts, options, loaded]);
 
   // Free the cached scene layers when leaving the page.
   useEffect(() => clearMockupCache, []);
@@ -198,7 +235,7 @@ export function MockupsPage() {
       const a = document.createElement("a");
       a.href = URL.createObjectURL(blob);
       const names = chosen.map((l) => l.name).join("_").replace(/[^a-z0-9]+/gi, "-").slice(0, 60);
-      a.download = `mockup-${scene.id}-${names || "label"}.png`;
+      a.download = `mockup-${lib.mockups?.find((m) => m.id === scene.id)?.key ?? scene.id}-${names || "label"}.png`;
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 5_000);
     }, "image/png");
@@ -222,7 +259,7 @@ export function MockupsPage() {
       title="Mockups"
       className="max-w-[1400px]"
       actions={
-        <Button onClick={download} disabled={!chosen.length}>
+        <Button onClick={download} disabled={!chosen.length || !loaded || broken}>
           <IconDownload /> Download PNG
         </Button>
       }
@@ -233,7 +270,7 @@ export function MockupsPage() {
         <aside className="space-y-4">
           <Field label="Object">
             <Select
-              value={sceneId}
+              value={scene.id}
               onValueChange={(v) => {
                 setSceneId(v);
                 setSizeId(null);
@@ -243,17 +280,23 @@ export function MockupsPage() {
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {SCENES.map((s) => (
-                  <SelectItem key={s.id} value={s.id}>
-                    {s.name}
-                  </SelectItem>
+                {sceneGroups.map((g, i) => (
+                  <SelectGroup key={i}>
+                    {sceneGroups.length > 1 && <SelectLabel>{g.name}</SelectLabel>}
+                    {g.scenes.map((s) => (
+                      <SelectItem key={s.id} value={s.id}>
+                        {s.name}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
                 ))}
               </SelectContent>
             </Select>
-            <p className="text-xs text-muted-foreground">{scene.description}</p>
+            {scene.description && <p className="text-xs text-muted-foreground">{scene.description}</p>}
+            {broken && <p className="text-xs text-destructive">Could not load the picture of this object.</p>}
           </Field>
           <Field label="Label size">
-            <Select value={size.id} onValueChange={setSizeId}>
+            <Select value={size.id} onValueChange={(id) => setSizeId({ id })}>
               <SelectTrigger className="w-full">
                 <SelectValue />
               </SelectTrigger>
@@ -270,6 +313,11 @@ export function MockupsPage() {
                 ))}
               </SelectContent>
             </Select>
+            {scene.maxLabel && !fitsMockup(size, scene) && (
+              <p className="text-xs text-amber-700 dark:text-amber-400">
+                Too big for this spot (up to {scene.maxLabel.widthMm} mm wide, {scene.maxLabel.heightMm} mm high).
+              </p>
+            )}
           </Field>
           <div className="grid grid-cols-2 gap-3">
             <Field label="Stock">
@@ -357,7 +405,8 @@ export function MockupsPage() {
           </Field>
         </aside>
 
-        <section className="min-w-0 space-y-3">
+        {/* Narrow screens: the picture first, its controls below. */}
+        <section className="min-w-0 space-y-3 max-lg:order-first">
           <div className="flex flex-wrap items-center gap-4">
             <div className="flex items-center gap-2">
               <Switch id="true-scale" checked={trueScale} onCheckedChange={setTrueScale} />

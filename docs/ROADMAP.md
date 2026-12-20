@@ -15,7 +15,7 @@ Use a network ZPL printer for startup without a pairing prompt. The guide
 covers an Android tablet and a Raspberry Pi launcher with an ephemeral
 browser profile. A local printer can require pairing after every reload.
 The usual [Print workspace](guide/print.md) handles jobs needing proofs,
-answers or numbering. Quick print has a separate offline workflow.
+answers or numbering. [Printing offline](guide/print.md#work-offline) is a separate workflow.
 
 ## Setup, library and recovery
 

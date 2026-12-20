@@ -11,7 +11,7 @@
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { GlobalFonts, createCanvas } from "@napi-rs/canvas";
+import { GlobalFonts, createCanvas, loadImage } from "@napi-rs/canvas";
 import {
   BUILTIN_FONTS,
   PACK_COLLECTION,
@@ -25,10 +25,12 @@ import {
   loadPack,
   makeCollectionBundle,
   makePackBundle,
+  mockupAssetId,
   packJsonSchemas,
   preflight,
   registerFont,
   renderLabel,
+  sanitizeSvg,
   setCanvasFactory,
   type PackIssue,
   type PackReader,
@@ -114,16 +116,61 @@ function renderCheck(p: ResolvedPack, manifestUrl: string): PackIssue[] {
   return issues;
 }
 
+/* ---------------------------------------------------------- mockup check */
+
+/** Largest file a library keeps (bigger ones are skipped on install). */
+const MAX_ASSET = 8 * 1024 * 1024;
+/** Resolution of the Mockups screen's PNG export. */
+const EXPORT_PX_MM = 24;
+
+/** Open every mockup picture: readable, the stated proportions, enough pixels, a see-through background. */
+async function mockupCheck(p: ResolvedPack): Promise<PackIssue[]> {
+  const issues: PackIssue[] = [];
+  for (const m of p.manifest.mockups) {
+    const id = mockupAssetId(p.manifest.id, m.id);
+    for (const [assetId, file] of [[id, m.image], [`${id}--front`, m.front]] as const) {
+      if (!file) continue;
+      const say = (level: PackIssue["level"], message: string) => issues.push({ level, file, message: `mockup "${m.name}": ${message}` });
+      const a = p.assets.find((x) => x.id === assetId);
+      if (!a) {
+        say("error", "picture missing from the bundle");
+        continue;
+      }
+      if (a.data.length > MAX_ASSET) say("error", `${(a.data.length / 1024 / 1024).toFixed(1)} MB; the limit is 8 MB`);
+      const svg = a.mime === "image/svg+xml";
+      try {
+        const clean = svg ? sanitizeSvg(Buffer.from(a.data).toString("utf8")) : null;
+        if (svg && !clean) throw new Error("no drawable shapes in this SVG");
+        const img = await loadImage(Buffer.from(clean ?? a.data));
+        const { width: w, height: h } = img;
+        if (Math.abs(w / h / (m.widthMm / m.heightMm) - 1) > 0.01) say("error", `${w} × ${h} px does not have the proportions of ${m.widthMm} × ${m.heightMm} mm`);
+        const k = w / m.widthMm;
+        if (!svg && k < EXPORT_PX_MM - 0.1) say(k < 8 ? "error" : "warning", `${k.toFixed(1)} px per mm; PNG exports need ${EXPORT_PX_MM} to be sharp (${Math.ceil(m.widthMm * EXPORT_PX_MM)} px wide)`);
+        const c = createCanvas(200, 200);
+        const ctx = c.getContext("2d");
+        ctx.drawImage(img, 0, 0, 200, 200);
+        const d = ctx.getImageData(0, 0, 200, 200).data;
+        let opaque = true;
+        for (let i = 3; i < d.length && opaque; i += 4) opaque = d[i] > 250;
+        if (opaque) say(assetId === id ? "warning" : "error", assetId === id ? "no transparent background, so the Background choice has no effect" : "the front picture has no transparency and would hide the label");
+      } catch (e) {
+        say("error", `can't read the picture: ${(e as Error).message ?? e}`);
+      }
+    }
+  }
+  return issues;
+}
+
 /* --------------------------------------------------------------- commands */
 
 async function check(target: string, opts: { render: boolean }) {
   const { packs } = await loadAll(target);
   let errors = 0;
   for (const { url, pack } of packs) {
-    const issues = [...checkPack(pack), ...(opts.render ? renderCheck(pack, url) : [])];
+    const issues = [...checkPack(pack), ...(await mockupCheck(pack)), ...(opts.render ? renderCheck(pack, url) : [])];
     const m = pack.manifest;
     console.log(`\n${m.name} (${m.id}) ${m.version}  ${show(url)}`);
-    console.log(`  ${pack.templates.length} templates, ${pack.labels.length} labels, ${pack.datasets.length} datasets, ${pack.assets.length} assets/fonts`);
+    console.log(`  ${pack.templates.length} templates, ${pack.labels.length} labels, ${pack.datasets.length} datasets, ${pack.assets.filter((a) => a.kind !== "mockup").length} assets/fonts, ${m.mockups.length} mockup${m.mockups.length === 1 ? "" : "s"}`);
     for (const i of issues) {
       if (i.level === "error") errors++;
       console.log(`  ${i.level === "error" ? "ERROR" : "warn "} ${i.file ? `${i.file}: ` : ""}${i.message}`);

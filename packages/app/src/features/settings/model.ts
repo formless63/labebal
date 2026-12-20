@@ -159,6 +159,8 @@ export const FAMILIES: Family[] = [
   // Stock and ribbon a browser uses until it picks its own in the toolbar.
   { scope: "shared", key: "defaultStock", schema: z.string().min(1).max(60), role: "editor", merge: keepServer },
   { scope: "shared", key: "defaultRibbon", schema: z.string().min(1).max(60), role: "editor", merge: keepServer },
+  // What opens first (features/start/start-page.ts); not stored = Print.
+  { scope: "shared", key: "startPage", schema: z.string().regex(/^(boards|board:.{1,200})$/), role: "admin", merge: keepServer },
   { scope: "user", key: "favourites", schema: idList(2000), role: "viewer", merge: union(2000), list: { max: 2000 } },
   { scope: "user", key: "pinned", schema: idList(500), role: "viewer", merge: union(500), list: { max: 500 } },
   { scope: "user", key: "openFolders", schema: idList(2000), role: "viewer", merge: union(2000), list: { max: 2000 } },
@@ -341,6 +343,8 @@ export interface SharedSlices {
   /** Default stock and ribbon for browsers that haven't picked their own. */
   defaultStock?: string;
   defaultRibbon?: string;
+  /** What opens first for everyone ("boards", "board:<id>"; unset = Print). */
+  startPage?: string;
 }
 
 const stripUndefined = <T extends object>(o: T): T => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as T;
@@ -372,6 +376,7 @@ export function sharedToMap(s: SharedSlices): Record<string, unknown> {
   for (const [k, v] of Object.entries(s.teamValues ?? {})) m[`team:${k}`] = v;
   if (s.defaultStock) m.defaultStock = s.defaultStock;
   if (s.defaultRibbon) m.defaultRibbon = s.defaultRibbon;
+  if (s.startPage) m.startPage = s.startPage;
   return m;
 }
 
@@ -406,6 +411,7 @@ export function mapToShared(m: Record<string, unknown>, lastSeen: Record<string,
     teamValues: Object.fromEntries(entriesWith(m, "team:").sort(([a], [b]) => byName(a, b))) as Record<string, string>,
     defaultStock: typeof m.defaultStock === "string" ? m.defaultStock : undefined,
     defaultRibbon: typeof m.defaultRibbon === "string" ? m.defaultRibbon : undefined,
+    startPage: typeof m.startPage === "string" ? m.startPage : undefined,
   };
 }
 

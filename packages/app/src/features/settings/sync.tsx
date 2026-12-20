@@ -9,6 +9,7 @@
 import { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
+import { create } from "zustand";
 import { getOperator, getScope } from "../auth/session";
 import { getWho } from "../history/who";
 import { onIconPrefsChange, readIconPrefs, setIconPrefs } from "../icons/prefs";
@@ -40,6 +41,7 @@ function readShared() {
     teamValues: ls.teamValues ?? {},
     defaultStock: ls.defaultMaterial,
     defaultRibbon: ls.defaultRibbon,
+    startPage: ls.startPage,
   });
 }
 
@@ -58,6 +60,7 @@ function writeShared(m: Record<string, unknown>) {
   // After the custom stock above: a browser that hasn't picked its own follows a new team default.
   const now = useLabelStore.getState().settings;
   if (now.defaultMaterial !== s.defaultStock || now.defaultRibbon !== s.defaultRibbon) useLabelStore.getState().setTeamSwatch({ material: s.defaultStock, ribbon: s.defaultRibbon });
+  if (useLabelStore.getState().settings.startPage !== s.startPage) useLabelStore.getState().setSettings({ startPage: s.startPage });
   const printerPatch = { models: s.models as Record<string, ModelDefaults>, profiles: s.profiles as unknown as Record<string, SavedPrinter>, usage: s.usage };
   if (!same({ models: ps.models, profiles: ps.profiles, usage: ps.usage }, printerPatch)) usePrinterStore.setState(printerPatch);
   if (!same(useLibraryPrefs.getState().newFolders, s.newFolders)) useLibraryPrefs.setState({ newFolders: s.newFolders });
@@ -144,6 +147,10 @@ function onLocalChange() {
   if (getEngine().localChanged() && getEngine().ready) schedule();
 }
 
+/** The stores hold the server's copy, or it couldn't be read and what this browser had last has to do. */
+const useSettled = create(() => ({ settled: false }));
+export const useSettingsSettled = () => useSettled((s) => s.settled);
+
 export function SettingsSync() {
   const q = useQuery({
     queryKey: ["settings"],
@@ -188,7 +195,14 @@ export function SettingsSync() {
     if (!q.data) return;
     getEngine().applySnapshot(q.data);
     schedule(0);
+    useSettled.setState({ settled: true });
   }, [q.data]);
+
+  // Offline or refused: don't keep the start page waiting for the retries.
+  const failed = q.failureCount > 0;
+  useEffect(() => {
+    if (failed) useSettled.setState({ settled: true });
+  }, [failed]);
 
   return null;
 }

@@ -1,5 +1,6 @@
 "use client";
 import { useState } from "react";
+import { PRINT } from "../../components/nav";
 import { Link } from "../../lib/router";
 import { useRouter } from "../../lib/router";
 import { IconCheck, IconInbox, IconTrash, IconX } from "@tabler/icons-react";
@@ -67,7 +68,7 @@ function Row({ r }: { r: PrintRequest }) {
               approve.mutate(
                 { id: r.id, qty },
                 {
-                  onSuccess: (x) => toast.success(`Added ${x.qty} × ${x.request.labelName ?? x.labelId} to the print queue`, { action: { label: "Go to Print", onClick: () => router.push("/") } }),
+                  onSuccess: (x) => toast.success(`Added ${x.qty} × ${x.request.labelName ?? x.labelId} to the print queue`, { action: { label: "Go to Print", onClick: () => router.push(PRINT) } }),
                   onError: (e) => toast.error((e as Error).message),
                 },
               )
@@ -93,7 +94,7 @@ function Row({ r }: { r: PrintRequest }) {
         {r.line && <Button size="sm" variant="outline" onClick={async () => {
           if (!r.line || !(await confirmDialog({ title: "Recover approved work?", description: "Check History and other stations first. This request may already have printed.", confirmLabel: "Recover line" }))) return;
           await useLabelStore.getState().enqueueLine(r.line);
-          router.push("/");
+          router.push(PRINT);
         }}>Recover ×{r.qty}</Button>}
         <Button size="icon-sm" variant="ghost" title="Remove from the list" onClick={() => remove.mutate(r.id)}>
           <IconTrash />
@@ -113,8 +114,8 @@ export function InboxPage() {
     <Page title="Inbox">
       <Hint>
         Other systems can ask for labels with <code>POST /api/v1/print-requests</code> (see <code>docs/API.md</code>; tokens in{" "}
-        <Link href="/settings" className="underline underline-offset-4">
-          Settings &gt; API access
+        <Link href="/settings/integrations" className="underline underline-offset-4">
+          Settings &gt; Integrations
         </Link>
         ). Approving adds the label to this browser&apos;s print queue; printing still happens here.
       </Hint>

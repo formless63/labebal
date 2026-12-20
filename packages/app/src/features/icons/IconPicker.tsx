@@ -120,7 +120,7 @@ function PickerBody({ value, filled, onPick }: { value: string; filled?: boolean
   const sections: Section[] = useMemo(() => {
     if (dq) return [{ title: "", ids: (results.data ?? []).map((h) => h.id), empty: results.isFetching ? undefined : "No icons match. Try another word, or another library." }];
     if (tab === "custom")
-      return [{ title: "", ids: (custom.data ?? []).map((a) => customIconId(a.id)), empty: custom.isLoading ? undefined : "No custom icons yet. Upload SVG files here or in Settings → Icons." }];
+      return [{ title: "", ids: (custom.data ?? []).map((a) => customIconId(a.id)), empty: custom.isLoading ? undefined : "No custom icons yet. Upload SVG files here or in Settings → Library." }];
     if (browsing) return [{ title: "", ids: (results.data ?? []).map((h) => h.id) }];
     const inTab = (ids: string[]) => ids.filter((id) => !!parseIconId(id));
     const out: Section[] = [];
@@ -253,7 +253,7 @@ function PickerBody({ value, filled, onPick }: { value: string; filled?: boolean
           <Button size="xs" variant="outline" disabled={uploading} onClick={() => fileRef.current?.click()}>
             {uploading ? <IconLoader2 className="animate-spin" /> : <IconUpload />} Upload SVG
           </Button>
-          <Link href="/settings#icons" className="text-xs text-muted-foreground underline-offset-2 hover:underline">
+          <Link href="/settings/library#icons" className="text-xs text-muted-foreground underline-offset-2 hover:underline">
             Manage in Settings
           </Link>
           <input ref={fileRef} type="file" accept=".svg,image/svg+xml" multiple hidden onChange={(e) => void onUpload(e.target.files)} />

@@ -123,7 +123,7 @@ export function IconsSection() {
   };
 
   return (
-    <div id="icons" className="space-y-4">
+    <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
         <Button size="sm" disabled={uploading} onClick={() => fileRef.current?.click()}>
           {uploading ? <IconLoader2 className="animate-spin" /> : <IconUpload />} Upload SVG icons

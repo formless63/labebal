@@ -4,6 +4,7 @@
  */
 import { asc, eq, inArray, sql } from "drizzle-orm";
 import {
+  MOCKUP_MIME,
   UPLOADED_SUFFIX,
   makeBundle,
   partsUsedBy,
@@ -101,6 +102,7 @@ export const SHARE_MIME: Record<SharedAsset["kind"], RegExp> = {
   image: /^image\/(png|jpeg|gif|webp|svg\+xml|bmp)$/,
   font: /^(font\/(ttf|otf|woff2?)|application\/(x-font-ttf|x-font-otf|font-woff|octet-stream))$/,
   icon: /^image\/svg\+xml$/,
+  mockup: MOCKUP_MIME,
 };
 
 /** A template, optionally its labels, and every uploaded image / icon / font it uses. */

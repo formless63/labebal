@@ -19,6 +19,7 @@ export interface RouterAdapter {
 interface Loc {
   path: string;
   search: string;
+  hash: string;
 }
 
 interface RouterState {
@@ -33,18 +34,37 @@ const ParamsCtx = createContext<Record<string, string>>({});
 /** Navigation events our own pushState calls emit (History API has none). */
 const EVENT = "labebal:navigate";
 
-/** Current location as one string ("<app path>?<search>"), stable between changes for useSyncExternalStore. */
-const snapshot = () => `${appPathOf(window.location.pathname) ?? "/"}${window.location.search}`;
+/**
+ * Current location as one string ("<app path>?<search>#<hash>"), stable between changes for useSyncExternalStore.
+ * Once the host has left the mount point, the last address inside it: a screen on its way out must not see "/" and
+ * open the start page over the host's own page.
+ */
+let inside = "/";
+const snapshot = () => {
+  const path = appPathOf(window.location.pathname);
+  if (path !== null) inside = `${path}${window.location.search}${window.location.hash}`;
+  return inside;
+};
+
+/** The browser's Navigation API, where there is one (not in every TypeScript DOM library yet). */
+const navigation = () => (window as unknown as { navigation?: EventTarget }).navigation;
 
 function subscribe(onChange: () => void) {
   const onPop = (e: PopStateEvent) => {
     if (!guard?.onPop(e)) onChange();
   };
+  // The host's own menu pushes addresses without telling anyone. Unsaved work stays on screen, as before.
+  const onHost = (e: Event) => {
+    const type = (e as Event & { navigationType?: string }).navigationType;
+    if ((type === "push" || type === "replace") && !guard) queueMicrotask(onChange);
+  };
   window.addEventListener("popstate", onPop);
   window.addEventListener(EVENT, onChange);
+  navigation()?.addEventListener("currententrychange", onHost);
   return () => {
     window.removeEventListener("popstate", onPop);
     window.removeEventListener(EVENT, onChange);
+    navigation()?.removeEventListener("currententrychange", onHost);
   };
 }
 
@@ -119,8 +139,11 @@ export function useLeaveGuard(active: boolean, ask: () => Promise<boolean>) {
 }
 
 function parse(s: string): Loc {
-  const q = s.indexOf("?");
-  return q < 0 ? { path: s, search: "" } : { path: s.slice(0, q), search: s.slice(q) };
+  const h = s.indexOf("#");
+  const hash = h < 0 ? "" : s.slice(h);
+  const url = h < 0 ? s : s.slice(0, h);
+  const q = url.indexOf("?");
+  return q < 0 ? { path: url, search: "", hash } : { path: url.slice(0, q), search: url.slice(q), hash };
 }
 
 /**
@@ -185,10 +208,24 @@ export function useSearchParams(): URLSearchParams {
   return useMemo(() => new URLSearchParams(search), [search]);
 }
 
+/** The part after "#" ("" when there is none). */
+export const useHash = () => useRouterState().loc.hash.slice(1);
+
 /** Path parameters of the current screen, e.g. { id } for /templates/[id]. */
 export const useParams = <T extends Record<string, string> = Record<string, string>>() => useContext(ParamsCtx) as T;
 
 export const ParamsProvider = ParamsCtx.Provider;
+
+/** An address that moved: go there without leaving the old one in the history. */
+export function Redirect({ to }: { to: string }) {
+  const { navigate } = useRouterState();
+  const go = useRef(navigate);
+  useEffect(() => {
+    go.current = navigate;
+  });
+  useEffect(() => go.current(to, { replace: true }), [to]);
+  return null;
+}
 
 type LinkProps = Omit<AnchorHTMLAttributes<HTMLAnchorElement>, "href"> & { href: string; replace?: boolean; prefetch?: boolean };
 

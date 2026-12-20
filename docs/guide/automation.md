@@ -10,7 +10,7 @@ Use the [dataset editor](./data.md) for variable label content.
 1. Put a saved label on a board, set its size and choose 1–10 copies.
    Assign the board and printer in **Stations**. Open the station on the
    intended screen and check the label, stock and print settings.
-2. In **Automation**, choose **New rule**. Pick a trigger and destination.
+2. In **Stations → Automation**, choose **New rule**. Pick a trigger and destination.
    For a dataset, select the column whose values uniquely identify records.
    Each key must be nonblank and stable across imports.
 3. Add conditions such as *Category is Fragile* and *Weight is above 5*.
@@ -75,7 +75,7 @@ Create a dataset with **SKU**, **Count** and **Area** columns. Set a
 For example, route Area matching *Receiving* to one tile and use another
 station as the final fallback. Enable with operator confirmation first.
 
-Use a dedicated API token from **Settings → API access**. Set the shell
+Use a dedicated API token from **Settings → Integrations → API access**. Set the shell
 variables from your secret manager. The following request changes the
 dataset and can create a real request when a matching rule is enabled.
 
@@ -86,12 +86,12 @@ curl --fail-with-body -X POST "$LABEBAL/api/v1/datasets/$DATASET/rows" \
 ```
 
 For an external system that supplies artwork or label-specific values, use
-`POST /api/v1/print-requests` and approve the request in **Inbox**. See
+`POST /api/v1/print-requests` and approve the request in **Settings → Inbox**. See
 the [API reference](../API.md) for request formats and permissions.
 
 ### Reconcile output by webhook
 
-Create an endpoint in **Settings → Webhooks** and subscribe to `print`.
+Create an endpoint in **Settings → Integrations → Webhooks** and subscribe to `print`.
 Validate the HMAC signature over the timestamp and original body bytes as
 described in the [webhook reference](../API.md#webhooks-outgoing). Reject
 old timestamps and deduplicate using `X-Labebal-Delivery`. Record the

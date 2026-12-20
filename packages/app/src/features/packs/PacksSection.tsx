@@ -50,8 +50,8 @@ function summary(r: SyncResult, verb: string) {
   toast.success(`${verb} ${r.pack.name} ${r.pack.version}`, { description: [bits.join(", ") || "Nothing changed", ...r.warnings.slice(0, 3)].join(". ") });
 }
 
-const counts = (c: PackListing["counts"]) =>
-  [c.templates && plural(c.templates, "template"), c.labels && plural(c.labels, "label"), c.datasets && plural(c.datasets, "dataset"), c.fonts && plural(c.fonts, "font"), c.assets && plural(c.assets, "file")]
+const counts = ({ counts: c, mockups }: Pick<PackListing, "counts" | "mockups">) =>
+  [c.templates && plural(c.templates, "template"), c.labels && plural(c.labels, "label"), c.datasets && plural(c.datasets, "dataset"), c.fonts && plural(c.fonts, "font"), c.assets && plural(c.assets, "file"), mockups?.length && plural(mockups.length, "mockup")]
     .filter(Boolean)
     .join(" · ");
 
@@ -174,6 +174,11 @@ export function PacksSection() {
           )}
           {p.skipped && p.skipped === (p.available ?? listing?.version) && <Badge variant="outline">skipped in reminders</Badge>}
         </>
+      )}
+      {p.missingMockups && !p.available && (
+        <Button size="sm" disabled={!canAdmin || !!busy} title="This pack was installed before labebal could show mockups" onClick={() => void run(`up:${p.id}`, () => actions.update(p.id), (r) => summary(r, "Updated"))}>
+          <IconDownload /> Add its mockups
+        </Button>
       )}
       {p.changed.length > 0 && (
         <Button
@@ -358,7 +363,7 @@ export function PacksSection() {
                     </div>
                     {p.description && <p className="text-sm text-muted-foreground">{p.description}</p>}
                     <p className="text-xs text-muted-foreground">
-                      {counts(p.counts)}
+                      {counts(p)}
                       {p.folder ? ` · into folder ${p.folder}` : ""}
                     </p>
                     {p.warnings.length > 0 && (
@@ -440,7 +445,7 @@ function PickLabelsDialog({ pack, onClose, onInstall }: { pack: PackListing; onC
         <DialogHeader>
           <DialogTitle>Review {pack.name} · {pack.version}</DialogTitle>
           <DialogDescription>
-            {counts(pack.counts)}. Installing makes the pack available to everyone. All templates, datasets and files come with it.
+            {counts(pack)}. Installing makes the pack available to everyone. All templates, datasets and files come with it.{pack.mockups?.length ? ` Objects for Mockups: ${pack.mockups.map((m) => m.name).join("; ")}.` : ""}
             {pack.labels.length > 0 && " Choose labels below. A partial selection also limits future updates."}
             {" "}Only install sources you trust. Pictures may load from other sites after installation.
           </DialogDescription>

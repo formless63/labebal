@@ -63,7 +63,7 @@ export function ExportPackDialog({ target, onClose }: { target: ExportPackTarget
           <DialogTitle>Export as pack</DialogTitle>
           <DialogDescription>
             {target.title}: {target.templateIds.length ? `${target.templateIds.length} template${target.templateIds.length === 1 ? "" : "s"}` : "the templates they use"}
-            {target.labelIds.length ? ` and ${target.labelIds.length} label${target.labelIds.length === 1 ? "" : "s"}` : ""}, with the images and fonts they use. Keep the id the same for every version so friends get updates.
+            {target.labelIds.length ? ` and ${target.labelIds.length} label${target.labelIds.length === 1 ? "" : "s"}` : ""}, with the images and fonts they use and the mockups of the pack they came from. Keep the id the same for every version so friends get updates.
           </DialogDescription>
         </DialogHeader>
         <div className="grid gap-3 sm:grid-cols-2">

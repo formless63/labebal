@@ -29,7 +29,7 @@ a run. A missing label needs attention before the run can print.
 
 ## Print a one-off label
 
-Choose **New one-off** in Quick print or under the label list. It starts empty
+Choose **New one-off** on Boards or under the label list. It starts empty
 at the current size, stock and ribbon. Nothing goes into the library unless
 you save it.
 
@@ -41,7 +41,7 @@ own font, size, weight and alignment, and shrinks to fit. An icon, picture or
 the parts again, and Undo brings the layout back.
 
 Set the copies and print. The print appears in History with its picture and
-can be reprinted from there or from **Recent** in Quick print, saved or not.
+can be reprinted from there, saved or not.
 
 **Save** asks for a name and adds a normal label with its own design, tagged
 `one-off`. Saving needs the editor role. Later changes wait for the next
@@ -51,8 +51,8 @@ picture library either way.
 
 ## Check the proof
 
-A simple label can print immediately. Quick print, boards, stock runs and
-the workspace all ask for required print-time values. For variable output
+A simple label can print immediately. Boards, stock runs and the
+Print screen all ask for required print-time values. For variable output
 or warnings, review the printer, size, answers, first and last copies and
 any affected positions. Counter numbers are already reserved. Canceling
 leaves those numbers unused.
@@ -114,8 +114,8 @@ roll control in Print to forget a mistaken match.
 
 ## Move a printer profile
 
-In **Settings → Portable printer profile**, check the active printer and
-choose **Export profile**. The JSON carries physical parameters such as
+In **Settings → Printers → Portable printer profile**, check the active
+printer and choose **Export profile**. The JSON carries physical parameters such as
 size, stock, ribbon, darkness, margin, offsets and supported media settings.
 It excludes network addresses, device IDs, RFID tags and operator details.
 
@@ -127,11 +127,12 @@ printer calibration. It sends no print job. Verify with a fresh pattern.
 
 ## On a phone or packing station
 
-![Quick print on a phone](/screens/quick-light.png){width=320}
+Phones open **Boards**. Choose **Print** in the menu for every label and the
+queue; the phone then opens there until you choose Boards again.
 
-Phones open **Quick print** by default. Clear **Open Quick print by default
-on this phone** or select **Print** in the navigation to keep the full
-workspace. Check the box again in Quick print to switch back.
+An administrator can choose what opens first for everyone, phones included,
+under **Settings → Printers → Start page**: Print, Boards or one board. If that
+board is deleted, the list of boards opens instead.
 
 **Boards** reopens your last board on this browser. Use the back arrow to
 choose a different one. Load and select the size on a tile before tapping
@@ -143,13 +144,13 @@ offline taps.
 
 ## Work offline
 
-Sign in online first. Open Quick print and preview the labels you need
-while connected so the browser can cache their designs and artwork. Keep
+Sign in online first. Open the labels or boards you need while
+connected so the browser can cache their designs and artwork. Keep
 the same tab open. Offline access lasts up to eight hours from the last
 successful identity check, with at most print access. A new tab, changed
 operator, expired session or refused sign-in requires online verification.
 
-Quick print checks cached pictures, icons, fonts and barcode support per
+The app checks cached pictures, icons, fonts and barcode support per
 label. Missing assets, new counter reservations and network printers need
 a connection. Check the preview and physical stock before using a local
 printer offline.
@@ -163,8 +164,8 @@ If local storage fails, keep the tab open and verify output before retrying.
 **Reprint original** uses the recorded dots and order of confirmed copies
 with the original setup. It repeats serial numbers. Older records without
 the final dots cannot reproduce the original. **Print current** uses today's
-library and reserves new numbers. Quick print's **Recent** also uses current
-values, or the recorded dots when a label isn't in the library. Resolve uncertain copies in the queue before reprinting. Mark a
+library and reserves new numbers. Resolve uncertain
+copies in the queue before reprinting. Mark a
 misprint **Void** to preserve its record.
 
 **Settings > You** shows your reprint jobs, uncertain jobs, proof conflicts

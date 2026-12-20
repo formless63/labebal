@@ -16,7 +16,7 @@ export const roleAtLeast = (have: Role, need: Role) => ROLES.indexOf(have) >= RO
 
 export const ROLE_HELP: Record<Role, string> = {
   viewer: "Browse labels and templates, preview. No printing or changes.",
-  printer: "Print (records history) and use the queue, stock runs and quick print.",
+  printer: "Print (records history) and use the queue, boards and stock runs.",
   editor: "Create and change templates, labels, data, stock runs and pictures.",
   admin: "Everything, including API tokens and deleting history.",
 };

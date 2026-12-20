@@ -14,6 +14,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { IconAdjustments, IconArrowLeft, IconContrast, IconDeviceFloppy, IconFilePlus, IconListDetails, IconPrinter, IconVector } from "@tabler/icons-react";
 import { toast } from "sonner";
 import { newId, type Label, type Library, type Template } from "@labebal/core";
+import { PRINT } from "../../components/nav";
 import { confirmDialog, promptDialog } from "../../components/dialogs";
 import { Button } from "../../components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "../../components/ui/toggle-group";
@@ -34,7 +35,8 @@ import { Toolbar } from "../labels/Toolbar";
 import { EditorPreflight } from "../preflight";
 import { RunProgress, StoppedRuns } from "../printers/RunControls";
 import { useOnline } from "../pwa/PwaSetup";
-import { CopiesStepper } from "../quick/CopiesStepper";
+import { onPhone } from "../station/local";
+import { CopiesStepper } from "./CopiesStepper";
 import { useReadiness } from "../station/readiness";
 import { CanvasEditor } from "./CanvasEditor";
 import { areaOf, contentKey, emptyOneOff, isBlank, linksToItself, ONE_OFF_TAG, shouldAsk, suggestedName, withOneOff } from "./doc";
@@ -170,7 +172,7 @@ function Editor({ lib, t, firstIds, onNew }: { lib: Library; t: Template; firstI
       if (stored && first) setSaved({ key, base: stored });
       toast.success(first ? `Saved "${title}"` : "Saved", {
         id: `saved:${t.id}`,
-        action: { label: "Open", onClick: () => (useLabelStore.getState().select(at.labelId), router.push("/")) },
+        action: { label: "Open", onClick: () => (useLabelStore.getState().select(at.labelId), router.push(PRINT)) },
       });
       return true;
     } catch (e) {
@@ -207,7 +209,7 @@ function Editor({ lib, t, firstIds, onNew }: { lib: Library; t: Template; firstI
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <header className="flex items-center gap-1 border-b bg-card px-2 py-1.5">
-        <IconBtn tip="Back" className={big} onClick={() => router.push(window.matchMedia("(max-width: 767px)").matches ? "/quick" : "/")}>
+        <IconBtn tip="Back" className={big} onClick={() => router.push(onPhone() ? "/boards" : PRINT)}>
           <IconArrowLeft />
         </IconBtn>
         <h1 className="min-w-0 truncate text-sm font-semibold max-md:sr-only" title={saved ? name : "Not in the library unless you save it"}>

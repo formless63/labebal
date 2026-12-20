@@ -1,7 +1,8 @@
 import { BUILTIN_FONTS } from "@labebal/core";
 
 const VERSION = `v${Date.now().toString(36)}`;
-const PRECACHE = ["/", "/quick", "/manifest.webmanifest", "/pwa/icon-192.png", ...BUILTIN_FONTS.map((f) => `/api/static${f.url}`)];
+// One static shell serves every screen (app/[[...slug]]), so "/" stands in for all of them offline.
+const PRECACHE = ["/", "/manifest.webmanifest", "/pwa/icon-192.png", ...BUILTIN_FONTS.map((f) => `/api/static${f.url}`)];
 
 const SOURCE = String.raw`
 const SHELL = "labebal-shell-" + VERSION;
@@ -90,7 +91,7 @@ async function read(req, clientId) {
     if (!shell) await remember(cache, req, res);
     return res;
   } catch {
-    const key = shell ? (u.pathname.startsWith("/quick") ? "/quick" : "/") : req;
+    const key = shell ? "/" : req;
     const hit = cache && await cache.match(key, { ignoreVary: true });
     return hit || Response.json({ error: "Unavailable offline" }, { status: 503 });
   }

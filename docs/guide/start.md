@@ -37,13 +37,13 @@ Progress stays in this browser for the current operator.
 1. Browse **Templates** to find a design, or use Label Muncher on Print.
 2. Open **Settings → Start guided setup**. Turn on the printer, close other
    printer apps and choose the device. A network printer needs to be
-   configured in **Settings → Network printers** first.
+   configured in **Settings → Printers → Network printers** first.
 3. Compare the selected size and stock with the physical roll. Confirm them
    before choosing **Remember roll and continue** or **Use stock and continue**.
 4. Choose **Print one pattern**. Adjust the offsets in dots and repeat the
    pattern until the cross is centered. Choose **Looks centered · save**.
 5. Select a label, check the preview and choose **Print one label**. Inspect
-   the output and check **History**. A network job can be sent successfully
+   the output and check **Settings → History**. A network job can be sent successfully
    even when the printer needs attention.
 
 For repeated one-tap jobs, use **Boards → New board**, add labels, set

@@ -1,5 +1,5 @@
 "use client";
-/** Quick print boards data access (TanStack Query). */
+/** Boards data access (TanStack Query). */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { json } from "../data/api";
 import { apiRoot } from "../../lib/base";
@@ -22,8 +22,8 @@ export const BOARDS_KEY = ["boards"] as const;
 
 export const newBoardId = () => `board-${crypto.randomUUID().slice(0, 8)}`;
 
-export function useBoards() {
-  return useQuery({ queryKey: BOARDS_KEY, queryFn: () => fetch(`${apiRoot()}/boards`).then((r) => json<Board[]>(r)) });
+export function useBoards(enabled = true) {
+  return useQuery({ queryKey: BOARDS_KEY, enabled, queryFn: () => fetch(`${apiRoot()}/boards`).then((r) => json<Board[]>(r)) });
 }
 
 export function useBoardActions() {

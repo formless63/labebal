@@ -2,6 +2,7 @@
 import { getScope } from "../auth/session";
 import { useCan } from "../auth/me-client";
 import { useState } from "react";
+import { PRINT } from "../../components/nav";
 import { useRouter } from "../../lib/router";
 import { IconPackages, IconPencil, IconPlaylistAdd, IconPlus, IconPrinter, IconTrash, IconX } from "@tabler/icons-react";
 import { toast } from "sonner";
@@ -95,7 +96,7 @@ function RunCard({ run, lib }: { run: Run; lib: Library }) {
       toast.error(String(e));
       return;
     }
-    toast.success(`Added ${printable.reduce((a, i) => a + i.qty, 0)} labels to the print queue`, { action: { label: "Go to Print", onClick: () => router.push("/") } });
+    toast.success(`Added ${printable.reduce((a, i) => a + i.qty, 0)} labels to the print queue`, { action: { label: "Go to Print", onClick: () => router.push(PRINT) } });
   }
 
   async function printNow() {

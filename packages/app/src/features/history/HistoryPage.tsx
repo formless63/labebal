@@ -1,6 +1,7 @@
 "use client";
 import { useCan } from "../auth/me-client";
 import { useDeferredValue, useState } from "react";
+import { PRINT } from "../../components/nav";
 import { useRouter } from "../../lib/router";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { IconBan, IconHistory, IconPlaylistAdd, IconPrinter, IconRestore, IconSearch, IconUser } from "@tabler/icons-react";
@@ -269,7 +270,7 @@ function ReprintDialog({ entry, onClose }: { entry: HistoryEntry; onClose: () =>
     const gone = items.length - ok.length;
     toast.success(`Added ${ok.reduce((a, i) => a + i.qty, 0)} labels to the print queue`, {
       description: gone ? `${gone} label${gone === 1 ? " was" : "s were"} deleted since and skipped.` : undefined,
-      action: { label: "Go to Print", onClick: () => router.push("/") },
+      action: { label: "Go to Print", onClick: () => router.push(PRINT) },
     });
     onClose();
   }

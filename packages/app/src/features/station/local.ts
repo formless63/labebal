@@ -22,6 +22,9 @@ export function writeLocal(name: string, value: string) {
   } catch { /* Station preferences are optional. */ }
 }
 
+/** A phone-sized screen. Those remember whether they last used Print or Boards ("phone": "workspace" or "boards"). */
+export const onPhone = () => window.matchMedia("(max-width: 767px)").matches;
+
 function subscribe(listener: () => void) {
   window.addEventListener(change, listener);
   window.addEventListener("storage", listener);

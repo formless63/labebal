@@ -169,7 +169,7 @@ Roles (each includes the ones before it):
 | Role | Can |
 | --- | --- |
 | viewer | Browse and preview. No printing (history won't record) and no changes; edit buttons are hidden. |
-| printer | Print (records history), stock runs, quick print. |
+| printer | Print (records history), boards, stock runs. |
 | editor | Templates, labels, data, pictures, imports. |
 | admin | Everything, including API tokens and deleting history. |
 
@@ -195,11 +195,10 @@ required). The installed app caches the app shell, fonts, icons and the label
 library, so a phone can keep printing labels it has seen while offline
 (Bluetooth is local). Print history made offline is kept in the browser and
 sent when the connection is back (the header shows "Offline · N prints to
-record"). Changes to templates and labels need a connection. On phones use
-**Quick print** (`/quick`): pick a label, stock run or recent print, set
-copies, connect, print.
+record"). Changes to templates and labels need a connection. Phones open
+**Boards**; every label is under **Print** in the menu.
 
-**Boards** (`/boards` in the menu; editors set them up): a saved set of labels, each at
+**Boards** (`/boards`; editors set them up): a saved set of labels, each at
 its own size and quantity. Open a board (its link, `/boards/<id>`, can be
 bookmarked on the packing station) and tap a label: it prints straight away on the
 connected printer that takes that size, preferring one already set up for it. Taps
@@ -215,7 +214,7 @@ from Pocket ID work fine on the same Chrome profile used for printing.
 
 ## GitHub (pack sharing)
 
-Settings > Packs > GitHub lets people connect GitHub, publish their packs to a
+Settings > Library > GitHub lets people connect GitHub, publish their packs to a
 repo and follow other people's pack repos (user guide: [packs](PACKS.md)).
 **Connect GitHub** uses the labebal GitHub App
 ([github.com/apps/labebal](https://github.com/apps/labebal)) through GitHub's
@@ -274,7 +273,7 @@ the installation doesn't cover yet.
 | Zebra and other ZPL printers | Over the network, **through the server** (raw printing, port 9100) | Any browser, phones included |
 
 Every kind of printer is under the one **Connect printer** menu (a **+** once one is
-connected, to add another). Network printers are added by an admin in Settings > Network printers (IP address, then
+connected, to add another). Network printers are added by an admin in Settings > Printers > Network printers (IP address, then
 Detect: the printer reports its resolution and head width). The labebal server opens the
 connection, so the container must be able to reach the printer's address. With Docker's
 default bridge network that works for printers on the host's LAN; check with Detect.
@@ -283,7 +282,7 @@ Only printers saved there are ever contacted.
 Each printer and each stock is marked **direct thermal** (no ribbon, heat-sensitive stock)
 or **thermal transfer** (ribbon). The toolbar shows DT / TT and asks before printing stock
 that needs a ribbon on a printer without one. Teams add their own stock and ribbons in
-Settings > Stock and ribbons.
+Settings > Library > Stock and ribbons.
 
 ## Backups
 
@@ -303,7 +302,7 @@ and edits, then inspect the affected tables and warnings before confirming.
 dependencies. **Merge** adds missing records. Both hold database locks during
 restore. Replace retains existing counter definitions absent from the archive.
 
-After either operation, open **Settings > Counters**. For each paused scope,
+After either operation, open **Settings > Library > Counters**. For each paused scope,
 check printed labels and external records, enter the highest number already
 used and confirm the next number. The first reservation starts above that
 number and all known reservations. Configured automatic resets then resume.

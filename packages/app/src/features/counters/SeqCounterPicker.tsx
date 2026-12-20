@@ -35,8 +35,8 @@ export function SeqCounterPicker() {
       )}
       <p className="text-[11px] text-muted-foreground">
         Manage counters in{" "}
-        <Link className="underline" href="/settings#counters">
-          Settings &gt; Counters
+        <Link className="underline" href="/settings/library#counters">
+          Settings &gt; Library
         </Link>
         .
       </p>

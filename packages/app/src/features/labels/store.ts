@@ -53,6 +53,8 @@ export interface PrintSettings extends CalibrationSettings {
   /** Team default stock and ribbon (Settings > Stock and ribbons; shared with the team). */
   defaultMaterial?: string;
   defaultRibbon?: string;
+  /** What opens first for everyone (Settings > Printers > Start page; shared with the team). Unset = Print. */
+  startPage?: string;
   /** This browser picked its stock / ribbon in the toolbar, so the team default no longer replaces them. */
   ownSwatch?: boolean;
 }

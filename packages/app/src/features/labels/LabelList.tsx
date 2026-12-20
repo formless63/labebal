@@ -21,6 +21,7 @@ import {
   IconPhoto,
   IconPin,
   IconPinnedOff,
+  IconPackage,
   IconPackageExport,
   IconRestore,
   IconPlus,
@@ -79,6 +80,8 @@ const VIEWS = [
   { id: "previews", name: "Previews", icon: IconLayoutGrid, narrow: "@max-[21rem]:hidden" },
 ] as const;
 const INDENT = 14;
+/** Labels shown side by side on the Mockups screen. */
+const MOCKUP_MAX = 8;
 
 export function LabelList({ lib }: { lib: Library }) {
   const ctx = usePrintContext();
@@ -257,6 +260,7 @@ export function LabelList({ lib }: { lib: Library }) {
     if (start < 0) anchor.current = current;
     setChecked(next);
   }
+  const mockupHref = (ls: Label[]) => `/mockups?label=${ls.slice(0, MOCKUP_MAX).map((l) => encodeURIComponent(l.id)).join(",")}&size=${encodeURIComponent(size.id)}`;
   const allIn = (f: TreeFolder): Label[] => [...f.labels, ...f.folders.flatMap(allIn)];
 
   /** Opens the picker (which design the label uses, or a new design). */
@@ -660,6 +664,11 @@ export function LabelList({ lib }: { lib: Library }) {
           </Button>
           <Button size="sm" variant="outline" disabled={busy} onClick={() => void runExport("png", checkedLabels.map((label) => ({ label })), "Selected labels")}>
             <IconPhoto /> PNG
+          </Button>
+          <Button size="sm" variant="outline" asChild title={checkedLabels.length > MOCKUP_MAX ? `See the first ${MOCKUP_MAX} on a product` : "See them on a product"}>
+            <Link href={mockupHref(checkedLabels)}>
+              <IconPackage /> Mockup
+            </Link>
           </Button>
           <Button size="sm" variant="outline" title="Export as pack" onClick={() => setPackExport({ title: "Selected labels", templateIds: [], labelIds: checkedLabels.map((l) => l.id) })}>
             <IconPackageExport /> Pack

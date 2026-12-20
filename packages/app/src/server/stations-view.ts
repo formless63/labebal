@@ -29,7 +29,7 @@ export async function stationSnapshot(db: DB, station: Station, operator: string
       )
     )`,
     fontRows: sql<string>`(select coalesce(jsonb_object_agg(id, xmin::text), '{}')::text from label_assets where kind = 'font')`,
-    artwork: sql<string>`(select coalesce(jsonb_object_agg(id, xmin::text), '{}')::text from label_assets where kind <> 'font')`,
+    artwork: sql<string>`(select coalesce(jsonb_object_agg(id, xmin::text), '{}')::text from label_assets where kind not in ('font', 'mockup'))`,
     dependencies: sql<string>`jsonb_build_array(
       (select jsonb_object_agg(id, xmin::text) from label_text_styles),
       (select jsonb_object_agg(id, xmin::text) from label_components),

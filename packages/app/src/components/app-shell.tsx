@@ -1,28 +1,22 @@
 "use client";
 import { useStationPreferences } from "../features/station/preferences";
 import { useStationMetrics } from "../features/station/metrics";
-import { writeLocal } from "../features/station/local";
-import { Suspense } from "react";
-import { Link, usePathname, useRouter } from "../lib/router";
+import { onPhone, writeLocal } from "../features/station/local";
+import { Link, usePathname, useRouter, useSearchParams } from "../lib/router";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import {
   IconCloudOff,
-  IconAutomation,
-  IconDeviceMobile,
   IconDeviceTablet,
-  IconDatabase,
-  IconHistory,
-  IconInbox,
   IconLayoutDashboard,
   IconLayoutGrid,
   IconMenu2,
-  IconPackages,
-  IconPhoto,
   IconPrinter,
   IconSettings,
 } from "@tabler/icons-react";
 import { cn } from "../lib/utils";
 import { Logo } from "./logo";
+import { areaOf, PRINT, tabsOf, type Area } from "./nav";
+import { SectionTabs } from "./section-tabs";
 import { PrinterStatus } from "../features/labels/Toolbar";
 import { InboxBadge } from "../features/inbox/InboxBadge";
 import { ScanButton } from "../features/scan/ScanDialog";
@@ -31,87 +25,72 @@ import { PwaSetup, useOnline } from "../features/pwa/PwaSetup";
 import { useHistoryStatus, flushHistoryQueue } from "../features/pwa/history-queue";
 import { PackUpdateNotice } from "../features/packs/UpdateNotice";
 
-/** App navigation. Each entry is owned by one feature folder. */
-export const NAV = [
-  { href: "/", label: "Print", icon: IconPrinter },
-  { href: "/quick", label: "Quick print", icon: IconDeviceMobile },
-  { href: "/boards", label: "Boards", icon: IconLayoutDashboard },
-  { href: "/stations", label: "Stations", icon: IconDeviceTablet },
-  { href: "/automation", label: "Automation", icon: IconAutomation },
-  { href: "/templates", label: "Templates", icon: IconLayoutGrid },
-  { href: "/data", label: "Data", icon: IconDatabase },
-  { href: "/runs", label: "Stock runs", icon: IconPackages },
-  { href: "/history", label: "History", icon: IconHistory },
-  { href: "/inbox", label: "Inbox", icon: IconInbox },
-  { href: "/mockups", label: "Mockups", icon: IconPhoto },
-  { href: "/settings", label: "Settings", icon: IconSettings },
+/** The top bar. Everything else is a tab of Stations or Settings (nav.ts). */
+const NAV = [
+  { area: "print", href: PRINT, label: "Print", icon: IconPrinter },
+  { area: "boards", href: "/boards", label: "Boards", icon: IconLayoutDashboard },
+  { area: "templates", href: "/templates", label: "Templates", icon: IconLayoutGrid },
+  { area: "stations", href: "/stations", label: "Stations", icon: IconDeviceTablet },
+  { area: "settings", href: "/settings", label: "Settings", icon: IconSettings },
 ] as const;
 
-/** Nav links; reads the pathname, so it sits in a Suspense boundary (dynamic routes can't prerender it). */
-function NavLinks({ path }: { path: string | null }) {
+/** Phones open again where they last were: Print or Boards. */
+function rememberOnPhone(area: Area) {
+  if ((area === "print" || area === "boards") && onPhone()) writeLocal("phone", area === "print" ? "workspace" : "boards");
+}
+
+function NavLinks() {
+  const path = usePathname();
+  const query = useSearchParams().toString();
   const admin = useCan("admin");
   const router = useRouter();
-  const destinations = NAV.filter(({ href }) => (href !== "/stations" && href !== "/automation") || admin);
-  const rememberWorkspace = (href: string) => {
-    if (href === "/" && window.matchMedia("(max-width: 767px)").matches) writeLocal("phone", "workspace");
-  };
-  const active = (href: string) => path !== null && (href === "/" ? path === "/" : path.startsWith(href));
+  // "/" is on its way to the start page, unless it links to the Print screen.
+  const current = path === "/" && query ? "print" : areaOf(path);
+  // Stations opens on the first tab this person may use.
+  const items = NAV.map((n) => ({ ...n, href: n.area === "stations" ? tabsOf("stations", { admin, backups: false })[0].href : n.href, active: n.area === current }));
   return (
     <>
       <DropdownMenu>
-        <DropdownMenuTrigger aria-label="Navigation menu" className="flex size-9 items-center justify-center rounded-md hover:bg-accent focus-visible:inset-ring-2 focus-visible:inset-ring-ring @[34rem]:hidden">
+        <DropdownMenuTrigger aria-label="Navigation menu" className="relative flex size-9 items-center justify-center rounded-md hover:bg-accent focus-visible:inset-ring-2 focus-visible:inset-ring-ring @[17rem]:hidden">
           <IconMenu2 className="size-5" aria-hidden />
+          <span className="absolute -top-1 -right-1 flex"><InboxBadge /></span>
         </DropdownMenuTrigger>
         <DropdownMenuContent className="w-48" aria-label="Main navigation">
-          {destinations.map(({ href, label, icon: Icon }) => (
-            <DropdownMenuItem key={href} className="min-h-10 gap-3 px-3 aria-[current=page]:font-semibold"
-              aria-current={active(href) ? "page" : undefined}
+          {items.map(({ area, href, label, icon: Icon, active }) => (
+            <DropdownMenuItem key={area} className="min-h-10 gap-3 px-3 aria-[current=page]:font-semibold"
+              aria-current={active ? "page" : undefined}
               onSelect={() => {
-                rememberWorkspace(href);
+                rememberOnPhone(area);
                 router.push(href);
               }}>
               <Icon aria-hidden /> {label}
-              {href === "/inbox" && <InboxBadge />}
+              {area === "settings" && <InboxBadge />}
             </DropdownMenuItem>
           ))}
         </DropdownMenuContent>
       </DropdownMenu>
-      {destinations.map(({ href, label, icon: Icon }) => (
+      {items.map(({ area, href, label, icon: Icon, active }) => (
         <Link
-          key={href}
-          onClick={() => rememberWorkspace(href)}
+          key={area}
+          onClick={() => rememberOnPhone(area)}
           href={href}
-          aria-current={active(href) ? "page" : undefined}
+          aria-current={active ? "page" : undefined}
           title={label}
           aria-label={label}
           className={cn(
             "relative hidden shrink-0 items-center gap-1.5 rounded-md px-2 py-1.5 text-sm text-muted-foreground hover:bg-accent hover:text-foreground",
-            active(href) && "bg-accent text-foreground",
-            // Phones get the highlighted "Quick print" chip instead (see AppShell).
-            href === "/quick" ? "md:@[34rem]:flex" : "@[34rem]:flex",
+            active && "bg-accent text-foreground",
+            // Phones get the highlighted Boards chip instead (see AppShell).
+            area === "boards" ? "md:@[17rem]:flex" : "@[17rem]:flex",
           )}
         >
           <Icon className="size-4" aria-hidden />
           {/* When the names don't fit: icons, with the current page named. */}
-          <span className={cn(!active(href) && "hidden @[60rem]:inline")}>{label}</span>
-          {href === "/inbox" && <InboxBadge />}
+          <span className={cn(!active && "hidden @[32rem]:inline")}>{label}</span>
+          {area === "settings" && <InboxBadge />}
         </Link>
       ))}
     </>
-  );
-}
-
-function ActiveNavLinks() {
-  return <NavLinks path={usePathname()} />;
-}
-
-/** Printer status; /quick has its own big printer card, so phones don't get it twice. */
-function HeaderPrinter() {
-  const quick = usePathname()?.startsWith("/quick");
-  return (
-    <div className={cn("min-w-0", quick && "hidden")}>
-      <PrinterStatus />
-    </div>
   );
 }
 
@@ -159,28 +138,22 @@ export function AppShell({ children, chrome = "full", serviceWorker }: { childre
             </div>
           </div>
         )}
-        {/* Phones and tablets: the touch-friendly print view. */}
-        <Link href="/quick" className="flex shrink-0 items-center gap-1.5 rounded-md bg-primary px-2.5 py-1.5 text-sm text-primary-foreground md:hidden">
-          <IconDeviceMobile className="hidden size-4 min-[26rem]:block" aria-hidden /> Quick print
+        {/* Phones: one tap to the touch-friendly print view. */}
+        <Link href="/boards" onClick={() => rememberOnPhone("boards")} className="flex shrink-0 items-center gap-1.5 rounded-md bg-primary px-2.5 py-1.5 text-sm text-primary-foreground md:hidden">
+          <IconLayoutDashboard className="hidden size-4 min-[26rem]:block" aria-hidden /> Boards
         </Link>
-        <nav aria-label="Main" className="@container flex min-w-9 flex-1 items-center gap-0.5 overflow-x-auto">
-          <Suspense fallback={<NavLinks path={null} />}>
-            <ActiveNavLinks />
-          </Suspense>
+        <nav aria-label="Main" className="@container flex min-w-9 flex-1 items-center gap-0.5">
+          <NavLinks />
         </nav>
         <ScanButton />
         <ConnectivityBadge />
-        <Suspense fallback={<PrinterStatus />}>
-          <HeaderPrinter />
-        </Suspense>
+        <PrinterStatus />
       </header>
       <main id="main" className="flex min-h-0 flex-1 flex-col">
+        <SectionTabs />
         {children}
       </main>
-      {/* Pack updates (admins): reads the pathname, so under Suspense like the nav. */}
-      <Suspense>
-        <PackUpdateNotice />
-      </Suspense>
+      <PackUpdateNotice />
     </div>
   );
 }

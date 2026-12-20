@@ -28,7 +28,7 @@ export function SaveQueueAsRun() {
     if (!canPrint || blocked || !items.length || create.isPending) return;
     try {
       await create.mutateAsync({ id: newRunId(), name: name.trim() || "Untitled run", notes: "", items });
-      toast.success(`Saved "${name.trim() || "Untitled run"}" (${items.length} labels). Find it under Stock runs.`);
+      toast.success(`Saved "${name.trim() || "Untitled run"}" (${items.length} labels). Find it under Stations, Stock runs.`);
       setOpen(false);
       setName("");
     } catch (e) {

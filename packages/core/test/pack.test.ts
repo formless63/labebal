@@ -230,6 +230,33 @@ describe("loading", () => {
     expect(p.assets.map((a) => a.id)).toEqual(["a-1", "a-2"]);
     expect(p.assets[1].meta).toMatchObject({ family: "Pix", pixel: { pxPerEm: 8, linePx: 9 } });
   });
+
+  it("loads mockups, checks where the label goes, and exports them again", async () => {
+    const plate = { id: "wall-plate", name: "Wall plate", widthMm: 80, heightMm: 120, size: "m2-40x30", label: { x: 40, y: 95 }, maxLabel: { widthMm: 60, heightMm: 35 }, image: "mockups/plate.png", front: "mockups/cover.webp" };
+    const load = (m: object, dir = "https://x/plates/") =>
+      loadPack(`${dir}labebal-pack.json`, memReader({ [`${dir}labebal-pack.json`]: JSON.stringify({ id: "plates", name: "Plates", version: "1.0.0", mockups: [m] }), [`${dir}mockups/plate.png`]: "BACK", [`${dir}mockups/cover.webp`]: "FRONT", [`${dir}mockups/plate.jpg`]: "JPG" }), { withAssets: true });
+    const p = await load(plate);
+    expect(checkPack(p)).toEqual([]);
+    expect(p.assets.map((a) => [a.id, a.kind, a.mime])).toEqual([
+      ["pm-plates-wall-plate", "mockup", "image/png"],
+      ["pm-plates-wall-plate--front", "mockup", "image/webp"],
+    ]);
+    const { image: _i, front: _f, ...spec } = plate;
+    expect(p.assets[0].meta.mockup).toEqual({ ...spec, front: "pm-plates-wall-plate--front" });
+
+    // 15 mm from the edge: 40 x 30 only fits there turned upright.
+    const errors = async (m: object) => checkPack(await load({ ...plate, ...m })).filter((i) => i.level === "error").map((i) => i.message);
+    expect(await errors({ label: { x: 15, y: 60 } })).toEqual([expect.stringContaining("reaches outside")]);
+    expect(await errors({ label: { x: 15, y: 60, rotation: 90 }, maxLabel: undefined })).toEqual([]);
+    expect(await errors({ maxLabel: { widthMm: 20, heightMm: 10 } })).toEqual([expect.stringContaining("bigger than maxLabel")]);
+    expect(await errors({ image: "mockups/plate.jpg" })).toEqual([expect.stringContaining("must be a PNG, WebP or SVG")]);
+
+    const out = packFiles({ id: "copy", name: "Copy", version: "1.0.0" }, { templates: [], labels: [], assets: p.assets });
+    expect(out.map((f) => f.path)).toEqual(["labebal-pack.json", "mockups/wall-plate.png", "mockups/wall-plate-front.webp"]);
+    const again = await loadPack("https://x/copy/labebal-pack.json", memReader(Object.fromEntries(out.map((f) => [`https://x/copy/${f.path}`, f.data]))), { withAssets: true });
+    expect(again.manifest.mockups).toEqual([{ ...plate, image: "mockups/wall-plate.png", front: "mockups/wall-plate-front.webp" }]);
+    expect(again.assets.map((a) => new TextDecoder().decode(a.data))).toEqual(["BACK", "FRONT"]);
+  });
 });
 
 describe("hashes and versions", () => {

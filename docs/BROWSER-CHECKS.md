@@ -11,4 +11,4 @@ node scripts/browser.mjs
 
 The script starts the optimized app on a temporary loopback port with a fresh PGlite directory. It checks readiness, the seeded library and a bundled icon. A synthetic keyed dataset exercises Preview, an immediate edit and queue action, saved values and queue recovery after reload.
 
-Playwright intercepts the network printer endpoints. The simulated printer reports a jam on the first handoff. After confirming zero legible copies, the check compares the retry payload and verifies the saved history against the prepared copy in IndexedDB. It then warms Quick Print and reloads the same tab offline to find the edited label. Physical output, transport pairing and device feedback still need hardware verification.
+Playwright intercepts the network printer endpoints. The simulated printer reports a jam on the first handoff. After confirming zero legible copies, the check compares the retry payload and verifies the saved history against the prepared copy in IndexedDB. It then warms the Print screen, reloads the same tab offline and opens the edited label. Physical output, transport pairing and device feedback still need hardware verification.

@@ -46,7 +46,7 @@ spaces or slashes. This is how labels link into an inventory or order system.
 ## Counters (numbers that persist between prints)
 
 A counter keeps counting from print to print, on every computer: box numbers,
-batch numbers, serials. Manage them in **Settings > Counters**; a counter used
+batch numbers, serials. Manage them in **Settings > Library > Counters**; a counter used
 in a template (`{{counter:box}}`) is created automatically on its first print
 (one shared sequence, never resets, starts at 1).
 
@@ -126,7 +126,7 @@ An icon element (or an icon field such as `{{icon}}`) takes an icon id:
 | `lucide:circuit-board` | [Lucide](https://lucide.dev/icons) |
 | `game-icons:spring` | [Game Icons](https://game-icons.net) (CC BY 3.0: credit game-icons.net if you publish) |
 | `simple-icons:raspberrypi` | [Simple Icons](https://simpleicons.org) brand logos (trademarks of their owners) |
-| `custom:a-…` | Your own SVGs (Settings > Icons) |
+| `custom:a-…` | Your own SVGs (Settings > Library > Icons) |
 
 All libraries are bundled (work offline). The icon picker searches all of them,
 has quick-pick lists (Electronics, Connectors, Gaming, Hardware) and keeps

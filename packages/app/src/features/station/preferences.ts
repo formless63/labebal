@@ -1,6 +1,5 @@
 "use client";
-import { useEffect, useLayoutEffect, useRef } from "react";
-import { usePathname, useRouter } from "../../lib/router";
+import { useLayoutEffect } from "react";
 import { getSession } from "../auth/session";
 import { pickedOwnSwatch, useLabelStore, type PrintSettings } from "../labels/store";
 import { readLocal, writeLocal } from "./local";
@@ -9,17 +8,6 @@ const savedSetup = ({ printer, sizeId, material, ribbon, density }: PrintSetting
 const stored = (s: PrintSettings) => JSON.stringify({ ...savedSetup(s), ownSwatch: !!s.ownSwatch });
 
 export function useStationPreferences() {
-  const router = useRouter();
-  const path = usePathname();
-  const first = useRef(true);
-  useEffect(() => {
-    if (!first.current || !path) return;
-    first.current = false;
-    if (path === "/" && !location.search && !location.hash && window.matchMedia("(max-width: 767px)").matches && readLocal("phone") !== "workspace") {
-      router.replace("/quick");
-    }
-  }, [path, router]);
-
   useLayoutEffect(() => {
     const state = useLabelStore.getState();
     const initial = getSession()?.enabled ? useLabelStore.getInitialState().settings : state.settings;

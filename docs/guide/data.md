@@ -2,7 +2,7 @@
 
 ![A table of parts with a label previewed for each row](/screens/data-light.png)
 
-The **Data** page keeps tables of records, such as drawer contents, stock or
+**Settings → Data** keeps tables of records, such as drawer contents, stock or
 products, and turns each row into a label.
 
 ## Bring in rows
@@ -49,11 +49,11 @@ design with the queued values. Restore a missing design before printing.
 
 ## Let other systems ask for labels
 
-Create a token in **Settings > API access**, then:
+Create a token in **Settings > Integrations**, then:
 
 - push labels and rows,
 - reserve numbers from a counter so nothing is ever used twice,
-- ask for a print. It waits in the **Inbox** until someone at a browser approves it.
+- ask for a print. It waits in **Settings > Inbox** until someone at a browser approves it.
 
 Webhooks tell your systems when something is printed, approved or voided. See the
 [REST API guide](/api).

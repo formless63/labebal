@@ -14,7 +14,8 @@ export const SHARE_VERSION = 1;
 export interface SharedAsset {
   id: string;
   name: string;
-  kind: "image" | "font" | "icon";
+  /** "mockup": a pack's object picture (packs only, never used by a template). */
+  kind: "image" | "font" | "icon" | "mockup";
   mime: string;
   meta: Record<string, unknown>;
   /** File bytes. */

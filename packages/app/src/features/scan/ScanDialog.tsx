@@ -8,6 +8,7 @@ import { useCan } from "../auth/me-client";
  * scanners, which type like a keyboard and press Enter) the text field.
  */
 import { useEffect, useRef, useState } from "react";
+import { PRINT } from "../../components/nav";
 import { useRouter } from "../../lib/router";
 import { useQueryClient } from "@tanstack/react-query";
 import { IconCamera, IconCameraOff, IconEdit, IconFileDescription, IconPrinter, IconScan, IconTable } from "@tabler/icons-react";
@@ -134,7 +135,7 @@ export function ScanButton() {
       toast.error(String(e));
       return;
     }
-    toast.success(`Added ${name} to the print queue`, { action: { label: "Go to Print", onClick: () => router.push("/") } });
+    toast.success(`Added ${name} to the print queue`, { action: { label: "Go to Print", onClick: () => router.push(PRINT) } });
   };
 
   async function reprintRow(r: ScanResult["rows"][number]) {
@@ -227,7 +228,7 @@ export function ScanButton() {
                         disabled={!canEdit}
                         onClick={() => {
                           select(l.id);
-                          go("/");
+                          go(PRINT);
                         }}
                       >
                         <IconEdit /> Edit

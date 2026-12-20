@@ -42,7 +42,7 @@ backups and recovery keys under their own recovery plan.
    receipts and serial number safeguards are retained. To add missing records
    while keeping existing records, cancel the replacement prompt and review
    **Merge**. Dependent tables can block replacement.
-4. Reconcile serials in **Settings → Counters** against the last numbers used.
+4. Reconcile serials in **Settings → Library → Counters** against the last numbers used.
    Recovery can add paused scopes from the allocation log. Inspect station
    assignments and any uncertain prints before reconnecting devices. Restored
    rules are paused and queued jobs are canceled. Preview each rule before

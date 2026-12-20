@@ -1,5 +1,5 @@
 "use client";
-/** Copies with big minus / plus buttons (Quick print, one-off labels). */
+/** Copies with big minus / plus buttons (one-off labels). */
 import { IconMinus, IconPlus } from "@tabler/icons-react";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";

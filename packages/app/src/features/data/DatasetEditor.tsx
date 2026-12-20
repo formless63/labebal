@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { PRINT } from "../../components/nav";
 import { Link } from "../../lib/router";
 import { useRouter } from "../../lib/router";
 import { IconDownload, IconListCheck, IconPrinter, IconTrash } from "@tabler/icons-react";
@@ -114,7 +115,7 @@ export function DatasetEditor({ initial, lib, onDeleted, initialQuery }: { initi
         if (!r.queued || r.queued.length !== r.labelIds.length) throw new Error("Queue snapshots unavailable. Refresh before retrying.");
         await enqueueMany(r.queued);
         toast.success(`Added ${r.labelIds.length} label${r.labelIds.length === 1 ? "" : "s"} to the print queue`, {
-          action: { label: "Go to Print", onClick: () => router.push("/") },
+          action: { label: "Go to Print", onClick: () => router.push(PRINT) },
         });
       } else toast.success(`${r.created} created, ${r.updated} updated`);
     } catch (e) {
@@ -209,7 +210,7 @@ export function DatasetEditor({ initial, lib, onDeleted, initialQuery }: { initi
               Clear selection
             </Button>
           )}
-          <Link href="/" className="ml-auto text-sm text-muted-foreground underline-offset-4 hover:underline">
+          <Link href={PRINT} className="ml-auto text-sm text-muted-foreground underline-offset-4 hover:underline">
             Open Print page
           </Link>
         </div>

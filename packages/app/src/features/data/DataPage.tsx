@@ -39,7 +39,7 @@ export function DataPage() {
     <Page title="Data" actions={<NewDatasetDialog onCreated={(id) => setView({ kind: "dataset", id })} />} className="max-w-[1600px]">
       <Hint>
         Keep your records here (drawer contents, products, stock) and turn every row into a label. Import a CSV, paste from a spreadsheet, or send rows from
-        another system with the API (Settings &gt; API access).
+        another system with the API (Settings &gt; Integrations).
       </Hint>
       <div className="grid gap-6 lg:grid-cols-[240px_1fr]">
         <nav className="space-y-1">

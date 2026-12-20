@@ -135,8 +135,8 @@ async function jamAndResume(page, label, printer) {
 }
 
 async function offline(page) {
-  await page.goto("/quick");
-  const row = page.getByText(sku, { exact: true });
+  await page.goto("/print");
+  const row = page.getByRole("complementary").getByText(sku, { exact: true });
   await row.waitFor();
   await page.waitForFunction(() => !!navigator.serviceWorker.controller);
   await page.reload();
@@ -146,7 +146,8 @@ async function offline(page) {
   assert.ok(response.fromServiceWorker() && response.ok());
   await page.getByLabel("Search labels").fill("NEW");
   await row.click();
-  await page.getByText("1 label · 1 to print").waitFor();
+  // Shown only once the label's own artwork and fonts have been found in the cache.
+  await page.getByText("Network printing requires a connection.").waitFor();
 }
 
 let browser, page, server, exited;

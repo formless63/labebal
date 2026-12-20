@@ -1,6 +1,6 @@
 # Community templates and icons
 
-Start in **Settings → Packs**. Opening a preview makes no changes. An editor
+Start in **Settings → Library**. Opening a preview makes no changes. An editor
 can add icons to the shared library. An administrator can install template
 packs for the whole team.
 
@@ -13,19 +13,19 @@ packs for the whole team.
    with the built-in icons alone. Check the preview at your actual size.
    To use them on a [station](./stations), add copies to a board and set
    the size and quantity of each tile.
-3. For alternative artwork, return to **Settings → Packs → Preview Handling
+3. For alternative artwork, return to **Settings → Library → Preview Handling
    marks**. Select the drawings you want, then **Add**. These are ordinary
    **Custom** icons in the editor. You can also copy an icon's
-   `custom:…` ID from **Settings → Icons** into a handling label's
+   `custom:…` ID from **Settings → Library → Icons** into a handling label's
    **Icon ID** field. Editing a shared label changes it for everyone.
 4. Disable a template pack to hide its templates and labels. Manage the
-   separately imported icons in **Settings → Icons**. Check for designs
+   separately imported icons in **Settings → Library → Icons**. Check for designs
    using a drawing before deleting it.
 
 ## Use a shared template pack
 
 An administrator can add a repository or manifest link in **Settings →
-Packs**. Prefer a pinned revision from a trusted source. Keep credentials
+Library**. Prefer a pinned revision from a trusted source. Keep credentials
 out of URLs. Private sources need HTTPS and a read-only token or a connected
 account. The server reads the listing before you install anything.
 
@@ -45,7 +45,7 @@ redistribute artwork and fonts. See [Pack authoring](/packs).
 
 Choose **Open icon pack** to inspect a JSON file locally. Select drawings
 and choose **Add**. Existing titles are skipped. Each chosen icon is saved
-separately. If the connection fails, check **Settings → Icons** before
+separately. If the connection fails, check **Settings → Library → Icons** before
 retrying. The receiving library assigns new IDs.
 
 Use **Export custom icons** to choose individual drawings and name the pack.

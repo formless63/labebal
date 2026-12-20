@@ -2,7 +2,7 @@
 
 A pack is a set of templates, labels, datasets, images and fonts kept as plain
 files in a git repo (or one bundled JSON file). People add the pack's link in
-**Settings > Packs**, pick the packs they want, and get updates when you bump the
+**Settings > Library**, pick the packs they want, and get updates when you bump the
 version. Nothing is hard-coded in the app: even the samples on a fresh install are built-in packs you can turn off.
 
 Code: core `packages/core/src/pack.ts` (format, CSV, links, merge rules; tests in
@@ -23,6 +23,7 @@ my-packs/                     a git repo
     datasets/parts.json       core Dataset JSON (id, name, columns, rows, link)
     assets/logo.png           images / SVG icons
     fonts/MyPixel.ttf         fonts
+    mockups/wall-plate.png    pictures of objects for the Mockups screen
 ```
 
 ### Manifest `labebal-pack.json`
@@ -50,8 +51,49 @@ my-packs/                     a git repo
 - `folder`: library folder for labels that don't name one (`/` nests). A label's own `folder:` tag / CSV `folder` wins.
 - Item ids are kept as they are (template `id`, label `id`), so a pack can take over rows that already exist with the same ids.
 - `assets`: templates refer to images as `/api/assets/<id>` and to SVG icons as `custom:<id>` (listed under Custom in the icon picker, by `name` and `keywords`). Without an `id`, it is `pa-<pack>-<file name>`.
-- `fonts`: installed as uploaded fonts (Settings > Fonts) under `family`; `pixel` makes pixel fonts render crisp (measure with `pnpm --filter @labebal/core exec tsx scripts/font-grid.ts font.ttf`). Built-in fonts (Atkinson Hyperlegible Next, Roboto Condensed, JetBrains Mono, system fonts) need no entry.
+- `fonts`: installed as uploaded fonts (Settings > Library > Fonts) under `family`; `pixel` makes pixel fonts render crisp (measure with `pnpm --filter @labebal/core exec tsx scripts/font-grid.ts font.ttf`). Built-in fonts (Atkinson Hyperlegible Next, Roboto Condensed, JetBrains Mono, system fonts) need no entry.
 - `minApp`, `license`: informational.
+
+### Mockups
+
+A pack can bring the objects its labels go on. They are listed on the **Mockups** screen under the
+pack's name, next to the built-in ones, and a label of the pack opens on them.
+
+```json
+"mockups": [{
+  "id": "wall-plate",
+  "name": "Wall plate",
+  "description": "Switch plate with a label under a clear cover.",
+  "widthMm": 70,
+  "heightMm": 100,
+  "size": "n1-14x30",
+  "label": { "x": 35, "y": 71, "rotation": 0 },
+  "maxLabel": { "widthMm": 48, "heightMm": 30 },
+  "image": "mockups/wall-plate.png",
+  "front": "mockups/wall-plate-cover.png"
+}]
+```
+
+| Field | Means |
+| --- | --- |
+| `id` | Stable within the pack. Lowercase letters and digits joined by single dashes. Opens with `/mockups?scene=<id>` |
+| `widthMm`, `heightMm` | Real size of the **whole picture**, margins and shadow included. The label is drawn at true scale against it |
+| `size` | Label size shown first (a size id, e.g. `m2-40x30`) |
+| `label` | Centre of the label, mm from the picture's top left corner. `rotation` (optional) is degrees clockwise |
+| `maxLabel` | Optional: the biggest label that fits the spot, before rotation. Bigger ones are drawn with a hint |
+| `image` | The object without a label, seen straight on |
+| `front` | Optional: a picture of the same size drawn over the label, such as a clear cover. It must be see-through where the label shows |
+
+- PNG or WebP with a transparent background, soft shadows included, so the Background choice works.
+  24 px per mm matches the PNG export (70 × 100 mm = 1680 × 2400 px). At most 8 MB each.
+- SVG works for flat shapes only: it goes through the icon sanitizer, which drops gradients and filters.
+  Use a PNG for anything shaded.
+- `pnpm packs check` opens every picture and checks its type, size, proportions and transparency, and
+  that the label lies inside the picture.
+- Mockups install, update, disable, reset and remove with the pack. They are not offered as pictures or icons in
+  the editor. **Export as pack** and publishing include the mockups of the packs the exported labels came from.
+- labebal 0.4.1 and older ignore `mockups` and install the rest. After upgrading labebal, refresh the source and
+  press **Add its mockups** on the pack (or install its next version).
 
 ### Labels as CSV
 
@@ -99,9 +141,9 @@ in [templates](TEMPLATES.md) and core `schema.ts`.
    about labels pointing at templates the pack lacks, unknown field keys, fonts / assets used but not shipped,
    and renders every template and label headlessly (with `@napi-rs/canvas`), reporting render failures and
    preflight errors with the file they came from. `--no-render` skips rendering. Exit code 1 on errors.
-4. Bump `version`, commit, push. Friends press Refresh (or just open Settings > Packs) and see "Update to x.y.z".
+4. Bump `version`, commit, push. Friends press Refresh (or just open Settings > Library) and see "Update to x.y.z".
 
-## Adding sources (Settings > Packs)
+## Adding sources (Settings > Library)
 
 An administrator adds and refreshes remote sources. Use an HTTPS source
 for tokens and keep credentials out of links. For a portable collection
@@ -124,7 +166,7 @@ for GitHub sources; redirects to other hosts drop it). Server backups include it
 
 ## GitHub: share packs without knowing git
 
-Settings > Packs > **GitHub** does the GitHub side for you (editors and admins see it).
+Settings > Library > **GitHub** does the GitHub side for you (editors and admins see it).
 Code: `packages/app/src/server/github.ts` (accounts, device flow, repos), `server/github-publish.ts`,
 `features/github/*`; tables `label_github_accounts`, `label_github_published`,
 `label_pack_source_github`, `label_pack_update_skips`. Server setup: [deploy](DEPLOY.md) (GitHub).
@@ -177,7 +219,7 @@ request (the latest commit's id; unchanged = nothing else is read).
 
 Admins get a small notice when a pack they installed has a newer version, e.g.
 "Cable labels 1.1.0: 3 added, 1 removed, 2 changed". labebal checks when you come back to the tab or
-move between pages, at most every 5 minutes (Settings > Packs has **Check for updates now**).
+move between pages, at most every 5 minutes (Settings > Library has **Check for updates now**).
 **Review** shows the templates and labels the update adds, changes (before → after), removes, and keeps
 because you changed them, with previews; then **Apply update**, **Skip this version** (no more reminders
 until the next one) or **Later**. The counts are a dry run of the same rules as the update itself
@@ -213,7 +255,7 @@ All are listed under "Built-in packs" and read from disk only.
 - **Label Muncher** (`welcome`): installed on a new, empty library, so there is something to print.
 - **Examples** and **Handling labels** are available to install on request.
 - **Standard formats**: installed (enabled) the first time the built-in source offers it; turn it off or remove it
-  in Settings > Packs and it stays that way. Templates after common label standards: GS1 logistic label (SSCC) and
+  in Settings > Library and it stays that way. Templates after common label standards: GS1 logistic label (SSCC) and
   UDI, ANSI Z535.4 safety label, NFPA 70E arc flash, GHS / OSHA HazCom container, NFPA 704 diamond, TIA-606 cable
   ID, ECIA EIGP 114 reel, asset tag, shelf price label. Generated by `packages/app/scripts/standards-pack.mjs`
   (edit the script, run `node scripts/standards-pack.mjs` in `packages/app`, bump the version for an update).

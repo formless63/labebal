@@ -5,20 +5,12 @@
  */
 import { useEffect } from "react";
 import { setLabelUrlBase } from "@labebal/core";
-import { apiRoot } from "../../lib/base";
+import { useAppConfig } from "../settings/config";
 
 export function LabelUrlSync() {
+  const publicUrl = useAppConfig().data?.publicUrl;
   useEffect(() => {
-    let live = true;
-    fetch(`${apiRoot()}/config`)
-      .then((r) => (r.ok ? (r.json() as Promise<{ publicUrl?: string | null }>) : null))
-      .then((c) => {
-        if (live && c?.publicUrl) setLabelUrlBase(c.publicUrl);
-      })
-      .catch(() => {});
-    return () => {
-      live = false;
-    };
-  }, []);
+    if (publicUrl) setLabelUrlBase(publicUrl);
+  }, [publicUrl]);
   return null;
 }

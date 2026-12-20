@@ -15,6 +15,7 @@ import { Input } from "../../components/ui/input";
 import { Label } from "../../components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../components/ui/select";
 import { ToggleGroup, ToggleGroupItem } from "../../components/ui/toggle-group";
+import { Link } from "../../lib/router";
 import { useGithub, useGithubActions, useRepoPacks } from "./api";
 import { RepoDialog } from "./RepoDialog";
 import { summaryText, type Bump, type PublishedPackView, type PublishResult } from "./model";
@@ -103,11 +104,11 @@ export function PublishDialog({ target, onClose }: { target: PublishTarget; onCl
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Publish to GitHub</DialogTitle>
-            <DialogDescription>Connect a GitHub account first: Settings &gt; Packs &gt; GitHub.</DialogDescription>
+            <DialogDescription>Connect a GitHub account first: Settings &gt; Library &gt; GitHub.</DialogDescription>
           </DialogHeader>
           <DialogFooter>
             <Button asChild>
-              <a href="/settings#github">Open settings</a>
+              <Link href="/settings/library#github">Open settings</Link>
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -145,7 +146,7 @@ export function PublishDialog({ target, onClose }: { target: PublishTarget; onCl
               </Button>
             </div>
             <p className="text-xs text-muted-foreground">
-              Friends add <code className="select-all">{repoName}</code> in Settings &gt; Packs to follow it.
+              Friends add <code className="select-all">{repoName}</code> in Settings &gt; Library to follow it.
             </p>
           </div>
         ) : (
