@@ -1,3 +1,4 @@
+import { installPhomemo } from "../../scripts/phomemo-fixture.mjs";
 // Run after pnpm --filter docs build. Serve only the static Pages artifact.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -24,31 +25,7 @@ try {
     const path = fileURLToPath(new URL("../.vitepress/dist/" + name, import.meta.url));
     await route.fulfill({ path: name.includes(".") ? path : path + ".html" });
   });
-  // Exercise the real Web Bluetooth picker, transport and raster code against a fake GATT peripheral.
-  await page.addInitScript(() => {
-    window.packets = [];
-    const writer = {
-      async writeValueWithResponse(bytes) {
-        if (window.failWrite && bytes.length > 10) throw Error("Transfer interrupted");
-        window.packets.push([...bytes]);
-      },
-    };
-    const service = { getCharacteristic: async (id) => (id === 0xff02 ? writer : null) };
-    const server = { getPrimaryService: async (id) => (id === 0xff00 ? service : null) };
-    Object.defineProperty(navigator, "bluetooth", {
-      value: {
-        async requestDevice({ filters, optionalServices }) {
-          const name = window.model + "-1234";
-          if (!filters.some((f) => name.startsWith(f.namePrefix)) || !optionalServices.includes(0xff00))
-            throw Error("Printer excluded by picker");
-          return Object.assign(new EventTarget(), {
-            name,
-            gatt: { connect: async () => server, disconnect() {} },
-          });
-        },
-      },
-    });
-  });
+  await page.addInitScript(installPhomemo);
   await page.goto(base);
   const preview = page.getByAltText("Label preview");
   await preview.waitFor().catch(async (e) => {
@@ -95,8 +72,8 @@ try {
     await page.getByText("Connect printer").click();
     await page.getByText("Pair Phomemo via Bluetooth").click();
     await page.getByText("Phomemo " + model, { exact: true }).waitFor();
-    assert.equal(await stock.inputValue(), "30x15");
-    assert.equal(await stock.locator('option[value="50x25"]').count(), 0);
+    assert.equal(await stock.inputValue(), "n1-15x30");
+    assert.equal(await stock.getByRole("option", { name: "50 × 25 mm" }).count(), 0);
     await page.getByText("240 × 96 dots").waitFor();
     await page.getByText("Print 2 labels").click();
     await page.locator("section").getByText(/2 of 2 sent/).waitFor();

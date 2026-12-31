@@ -2,6 +2,8 @@
 
 ![The print screen](/screens/print-light.png)
 
+For Phomemo D30 and Q30 printers, see the [Bluetooth setup guide](/printers/PHOMEMO).
+
 Choose a label on the left. Set the printer, label size, stock and ribbon in
 the toolbar. Check the physical roll, especially if the printer can't read its
 tag. The dashed line in the preview marks the printable area.
@@ -39,6 +41,10 @@ own font, size, weight and alignment, and shrinks to fit. An icon, picture or
 **Canvas** edits the same label with the template editor's tools. Choose
 **Place freely** there to drag anything anywhere. Rows then offers to stack
 the parts again, and Undo brings the layout back.
+
+For printers that use the system print dialog or a phone app, choose **System print / PNG**.
+Select the paper size, check the preview and either print at 100% with no margins
+or save a PNG. These copies use the same image and stay out of History.
 
 Set the copies and print. The print appears in History with its picture and
 can be reprinted from there, saved or not.

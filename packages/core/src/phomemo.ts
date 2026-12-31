@@ -3,27 +3,12 @@
  * are in docs/printers/PHOMEMO.md. A completed transfer confirms receipt of
  * the bytes only. The printer does not report paper movement to this driver.
  */
-import type { PrinterProfile } from "./media";
+import { phomemoProfiles } from "./media";
 import { canvasBitmap, type Bitmap } from "./png";
 import { ChunkedPrinter, type PrintJob, type PrintRunOptions, type Transport } from "./printer-base";
 import type { RunControl } from "./print-plan";
 
-// Opt in where the driver is available. Do not advertise these to other hosts.
-export const phomemoProfiles: PrinterProfile[] = ["D30", "Q30"].map((model) => ({
-  model,
-  name: "Phomemo " + model,
-  family: "phomemo",
-  direction: "left",
-  dpi: 203.2,
-  headDots: 96,
-  maxTapeMm: 15,
-  minTapeMm: 12,
-  thermal: "direct",
-  densityDefault: 1,
-  densityMin: 1,
-  densityMax: 1,
-  unverified: true,
-}));
+export { phomemoProfiles } from "./media";
 
 /** Clockwise, MSB first. The feed length is in dots, the head width in bytes. */
 export function phomemoRaster({ w, h, dots }: Bitmap) {
@@ -68,7 +53,7 @@ export class PhomemoPrinter extends ChunkedPrinter {
     this.device?.removeEventListener("gattserverdisconnected", this.gone);
     this.device = undefined;
     this.writer = undefined;
-    this.set({ connected: false, model: null, status: "Disconnected" });
+    this.set({ connected: false, device: null, model: null, status: "Disconnected" });
   };
 
   async disconnect() {
@@ -95,8 +80,9 @@ export class PhomemoPrinter extends ChunkedPrinter {
       const service = await server.getPrimaryService(0xff00);
       const writer = await service.getCharacteristic(0xff02);
       if (this.device !== device) throw new Error("Printer disconnected.");
+      const profile = phomemoProfiles.find(p => p.model === model)!;
       this.writer = writer;
-      this.set({ connected: true, model, status: "Connected: " + model, error: null });
+      this.set({ connected: true, model, device: { name: device.name ?? model, dpi: profile.dpi, printheadPixels: profile.headDots }, status: "Connected: " + model, error: null });
     } catch (error) {
       if (this.device === device) await this.disconnect();
       throw error;

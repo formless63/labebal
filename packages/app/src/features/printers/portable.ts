@@ -23,7 +23,7 @@ const dot = z.number().int().min(-200).max(200);
 const portable = z.strictObject({
   format: z.literal("labebal-printer-v1"),
   model: z.string().refine((m) => m === "zpl" || PRINTERS.some((p) => p.model === m)),
-  dpi: z.number().int().positive(), headDots: z.number().int().positive(),
+  dpi: z.number().positive(), headDots: z.number().int().positive(),
   size: z.union([z.string().refine((id) => SIZES.some((s) => s.id === id)), customSize]),
   stock: z.union([z.string().refine((id) => MATERIALS.some((m) => m.id === id)), customColor]),
   ribbon: z.union([z.string().refine((id) => RIBBONS.some((m) => m.id === id)), customColor]),

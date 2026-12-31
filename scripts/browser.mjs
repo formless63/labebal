@@ -8,6 +8,7 @@ import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createServer } from "node:net";
 import { createInterface } from "node:readline";
+import { installPhomemo } from "./phomemo-fixture.mjs";
 import { chromium } from "playwright";
 import design from "../packages/app/packs/examples/templates/cable-wrap-repeated-text.json" with { type: "json" };
 
@@ -134,6 +135,33 @@ async function jamAndResume(page, label, printer) {
   assert.deepEqual(copy.values, prepared.values);
 }
 
+async function handheld(page) {
+  await page.addInitScript(installPhomemo);
+  await page.goto("/one-off");
+  const text = page.getByPlaceholder("Text").first();
+  await page.getByRole("button", { name: "Add Text", exact: true }).waitFor();
+  if (!(await text.count())) await page.getByRole("button", { name: "Add Text", exact: true }).click();
+  await text.fill("Oats");
+  await page.getByRole("button", { name: "System print / PNG" }).click();
+  await page.getByLabel("Paper size").selectOption("40x12");
+  await page.waitForFunction(() => document.querySelector('iframe[title="Label print sheet"]')?.contentDocument.images[0]?.naturalWidth === 320);
+  const preview = page.getByAltText("System print preview");
+  assert.equal(await preview.evaluate(img => img.naturalHeight), 96);
+  const [download] = await Promise.all([page.waitForEvent("download"), page.getByText("Save PNG", { exact: true }).click()]);
+  assert.match(download.suggestedFilename(), /[.]png$/);
+  await page.keyboard.press("Escape");
+  await page.evaluate(() => { window.model = "D30"; });
+  await page.getByRole("button", { name: "Connect printer", exact: true }).first().click();
+  await page.getByRole("menuitem", { name: /Phomemo D30/ }).click();
+  await page.getByText(/12 mm printable band/).waitFor();
+  await page.getByRole("button", { name: "Print 1", exact: true }).click();
+  await page.waitForFunction(() => window.packets.at(-1)?.[1] === 100);
+  const packets = await page.evaluate(() => window.packets);
+  assert.deepEqual(packets[0].slice(0, 8), [27, 64, 29, 118, 48, 0, 12, 0]);
+  assert.deepEqual(packets.at(-1), [27, 100, 0]);
+  await page.getByText(/Sent 1 label/).first().waitFor();
+}
+
 async function offline(page) {
   await page.goto("/print");
   const row = page.getByRole("complementary").getByText(sku, { exact: true });
@@ -176,6 +204,12 @@ try {
   });
   page = await context.newPage();
   page.on("pageerror", (e) => { errors.push(e.message); console.error(e); });
+  const isolated = await browser.newPage({ baseURL });
+  isolated.setDefaultTimeout(12000);
+  try { await handheld(isolated); }
+  catch (error) { console.error(await isolated.locator("body").innerText()); throw error; }
+  finally { await isolated.close(); }
+  console.log("Handheld printing passed");
   const label = await editAndQueue(page);
   console.log("Dataset and queue passed");
   await jamAndResume(page, label, printer);

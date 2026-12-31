@@ -49,7 +49,7 @@ export function PrinterInfoSection() {
   const p = usePrinter();
   const all = usePrinters();
   const connected = all.filter((x) => x.connected);
-  const add = async (transport: "bluetooth" | "serial") => {
+  const add = async (transport: "bluetooth" | "serial" | "phomemo") => {
     try {
       await connectAnotherPrinter(transport);
     } catch (e) {
@@ -70,7 +70,10 @@ export function PrinterInfoSection() {
         ))}
         <div className="flex flex-wrap items-center gap-2 border-t pt-4">
           <Button size="sm" variant="outline" disabled={!p.supported.bluetooth} onClick={() => void add("bluetooth")}>
-            <IconBluetooth /> Connect another printer
+            <IconBluetooth /> Another Niimbot
+          </Button>
+          <Button size="sm" variant="outline" disabled={!p.supported.bluetooth} onClick={() => void add("phomemo")}>
+            <IconBluetooth /> Phomemo D30 / Q30
           </Button>
           {p.supported.serial && (
             <Button size="sm" variant="outline" onClick={() => void add("serial")}>
@@ -92,18 +95,21 @@ export function PrinterInfoSection() {
           Connect a printer to see its serial number, firmware, battery, lid and paper status, and what the loaded roll and ribbon report.
         </p>
         <div className="flex flex-wrap gap-2">
-          <Button size="sm" disabled={!p.supported.bluetooth} onClick={() => p.connection.connect("bluetooth")}>
-            <IconBluetooth /> Connect (Bluetooth)
+          <Button size="sm" variant="outline" disabled={!p.supported.bluetooth} onClick={() => void add("phomemo")}>
+            <IconBluetooth /> Phomemo D30 / Q30
+          </Button>
+          <Button size="sm" disabled={!p.supported.bluetooth} onClick={() => void add("bluetooth")}>
+            <IconBluetooth /> Niimbot (Bluetooth)
           </Button>
           {p.supported.serial && (
-            <Button size="sm" variant="outline" onClick={() => p.connection.connect("serial")}>
-              <IconUsb /> Connect (USB / serial)
+            <Button size="sm" variant="outline" onClick={() => void add("serial")}>
+              <IconUsb /> Niimbot (USB / serial)
             </Button>
           )}
         </div>
         <p className="text-xs text-muted-foreground">
           Tip for Windows: a printer paired in Windows Bluetooth settings also appears as a &quot;Standard Serial over Bluetooth link&quot; COM port, which
-          you can pick with <em>Connect (USB / serial)</em>. Make sure the printer is switched on and not connected to a phone or another tab.
+          you can pick with <em>Niimbot (USB / serial)</em>. Make sure the printer is switched on and not connected to a phone or another tab.
         </p>
         {p.error && <p className="text-xs text-destructive">{p.error}</p>}
       </div>

@@ -50,7 +50,7 @@ export function GuidedSetup() {
         </select>}
         <ConnectMenu guide={false} />
       </div>
-      {!p ? <p className="text-muted-foreground">Turn on the printer and close other printer apps. Choose Bluetooth, USB / Serial or a saved network printer. For Brother, pair in your device settings first.</p>
+      {!p ? <p className="text-muted-foreground">Turn on the printer and close other printer apps. Choose Phomemo for D30 or Q30, Bluetooth or USB for Niimbot, or a saved network printer. For Brother, pair in your device settings first.</p>
         : !printer ? <p role="alert">Unsupported model. Choose a supported printer.</p>
         : <SetupSteps key={JSON.stringify([p.id, printerKey(p), p.model, p.roll?.serial, p.roll?.barcode, p.media])}
             p={p} primary={p.id === list[0].id} printer={printer} />}
@@ -124,7 +124,8 @@ function SetupSteps({ p, primary, printer }: { p: Device; primary: boolean; prin
           <b>2. Check stock</b>
           <span>{p.media ? p.media.widthMm + " mm cassette" : match ? (match.sure ? "Recognized " : "Suggested ") + sizeById(match.sizeId)?.name
             : roll ? "Unknown roll · choose its printed size" : "Choose the loaded size"}</span>
-          <Button variant="outline" size="sm" disabled={busy} onClick={() => void run(() => p.connection.refresh())}><IconRefresh /> Read again</Button>
+          {printer.family === "phomemo" ? <span>12 mm printable band. Check the output after sending.</span>
+            : <Button variant="outline" size="sm" disabled={busy} onClick={() => void run(() => p.connection.refresh())}><IconRefresh /> Read again</Button>}
         </div>
         <div className="flex flex-wrap items-end gap-3">
           <label className="grid gap-1">Size
@@ -172,7 +173,7 @@ function SetupSteps({ p, primary, printer }: { p: Device; primary: boolean; prin
       </div>}
       {step === 4 && <Button size="sm" variant="outline" disabled={busy} onClick={() => setStep(3)}>Check alignment again</Button>}
       {step === 4 && ctx && <FirstPrint p={p} ctx={ctx} disabled={busy || !!issue} run={run} done={() => setStep(5)} />}
-      {step === 5 && <p role="status" className="flex items-center gap-2"><IconCheck /> First label printed. <Link className="underline" href="/boards">Boards</Link></p>}
+      {step === 5 && <p role="status" className="flex items-center gap-2"><IconCheck /> First label {printer.family === "phomemo" ? "sent" : "printed"}. <Link className="underline" href="/boards">Boards</Link></p>}
       {(error || (!busy && step !== 2 && issue) || !size) && <p role="alert" className="text-destructive">{error || issue}</p>}
     </div>
   );

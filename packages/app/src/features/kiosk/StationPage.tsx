@@ -163,7 +163,7 @@ function Station({ id }: { id: string }) {
               {printer.transports.map((transport) => (
                 <Button key={transport} className="h-12 px-4" disabled={!!operation || !!feed.message || feed.reload}
                   onClick={(event) => void run(event.timeStamp, () => printer.connect!(transport))}>
-                  <IconPrinter /> Pair {transport === "bluetooth" ? "Bluetooth" : transport === "serial" ? "USB / Serial" : "Brother"}
+                  <IconPrinter /> Pair {transport === "bluetooth" ? "Niimbot Bluetooth" : transport === "phomemo" ? "Phomemo" : transport === "serial" ? "USB / Serial" : "Brother"}
                 </Button>
               ))}
             </div>

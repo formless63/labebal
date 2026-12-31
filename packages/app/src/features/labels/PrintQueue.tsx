@@ -102,12 +102,12 @@ export function PrintQueue({ lib }: { lib: Library }) {
           const ids = rs.map((r) => r.item.id);
           const out = await printOn(lib, t, rs.map((r) => ({ label: r.label, qty: r.item.qty, lineId: r.item.id, requestId: r.item.requestId, changed: sourceWarning(r.item) })), { ...asked, collation, range: rangeUsable ? range : undefined, source: "queue", queueLines: rs.map((r) => r.item) }, ids);
           if (out.status === "done" && !(rangeUsable && range.trim())) removeItems(ids);
-          return out;
+          return { ...out, transferOnly: t.connection.family === "phomemo" };
         }),
       );
       for (const r of results) {
         if (r.status === "rejected") toast.error(String(r.reason));
-        else if (r.value.status === "done") toast.success(`Printed ${r.value.printed} label${r.value.printed === 1 ? "" : "s"}${multi ? ` on the ${r.value.printerName}` : ""}`);
+        else if (r.value.status === "done") toast.success(`${r.value.transferOnly ? "Sent" : "Printed"} ${r.value.printed} label${r.value.printed === 1 ? "" : "s"}${multi ? ` on the ${r.value.printerName}` : ""}`);
         else if (r.value.status === "failed") toast.error(`Printing stopped on the ${r.value.printerName}: ${r.value.error ?? "unknown error"}`);
       }
     } catch (e) {

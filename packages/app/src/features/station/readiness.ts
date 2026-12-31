@@ -22,6 +22,9 @@ function advice(ctx: PrintContext, supported: ReturnType<typeof usePrinter>["sup
   if (printer.family === "brother-pt") return supported.serial
     ? "Pair the P-touch, then choose its Bluetooth serial port."
     : "P-touch needs Web Serial in desktop Chrome or Edge.";
+  if (printer.family === "phomemo") return supported.bluetooth
+    ? "Choose Phomemo D30 / Q30 in Connect printer."
+    : "Phomemo needs Web Bluetooth. Try Chrome on Android or a computer.";
   const links = [supported.bluetooth && "Bluetooth", supported.serial && "USB"].filter(Boolean);
   return links.length ? `Connect ${printer.name} over ${links.join(" or ")}.`
     : "Use Chrome on Android for Bluetooth or desktop Chrome or Edge for USB.";

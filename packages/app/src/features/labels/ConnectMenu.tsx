@@ -1,7 +1,7 @@
 "use client";
 /**
  * One "Connect printer" menu for every kind of link: Niimbot over Bluetooth or
- * a USB cable, Brother P-touch over its Bluetooth serial port, and the team's
+ * a USB cable, Phomemo over Bluetooth LE, Brother P-touch over its Bluetooth serial port, and the team's
  * network printers (ZPL, through the server). Once a printer is connected the
  * same menu shrinks to a "+" button that connects another one.
  */
@@ -29,7 +29,7 @@ export function ConnectMenu({ size = "sm", className, guide = true }: { size?: "
   const inUse = new Set(all.filter((x) => x.connected && x.model).map((x) => x.model));
   const { bluetooth, serial } = p.supported;
 
-  const niimbot = (transport: "bluetooth" | "serial") => connectAnotherPrinter(transport).catch((e) => toast.error(errorText(e)));
+  const local = (transport: "bluetooth" | "serial" | "phomemo") => connectAnotherPrinter(transport).catch((e) => toast.error(errorText(e)));
   const brother = () => connectBrother().catch((e) => toast.error(errorText(e)));
   const network = async (np: NetPrinter) => {
     try {
@@ -64,15 +64,20 @@ export function ConnectMenu({ size = "sm", className, guide = true }: { size?: "
           <DropdownMenuSeparator />
         </>}
         <DropdownMenuLabel>Niimbot</DropdownMenuLabel>
-        <DropdownMenuItem disabled={!bluetooth} onSelect={() => void niimbot("bluetooth")}>
+        <DropdownMenuItem disabled={!bluetooth} onSelect={() => void local("bluetooth")}>
           <IconBluetooth /> <span className="flex-1">Bluetooth</span>
           {!bluetooth && <span className="text-xs text-muted-foreground">Chrome / Edge</span>}
         </DropdownMenuItem>
         {serial && (
-          <DropdownMenuItem onSelect={() => void niimbot("serial")}>
+          <DropdownMenuItem onSelect={() => void local("serial")}>
             <IconUsb /> USB cable
           </DropdownMenuItem>
         )}
+        <DropdownMenuSeparator />
+        <DropdownMenuItem disabled={!bluetooth} onSelect={() => void local("phomemo")}>
+          <IconBluetooth /> <span className="flex-1">Phomemo D30 / Q30</span>
+          <span className="text-xs text-muted-foreground">{bluetooth ? "Experimental" : "Web Bluetooth required"}</span>
+        </DropdownMenuItem>
         {serial && (
           <>
             <DropdownMenuSeparator />

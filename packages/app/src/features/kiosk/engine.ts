@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
-  BrotherPtPrinter, PrinterConnection, clearArtwork, disconnectedSnapshot, findPrinter, setTransientAssets,
+  BrotherPtPrinter, PhomemoPrinter, PrinterConnection, clearArtwork, disconnectedSnapshot, findPrinter, setTransientAssets,
   setLabelUrlBase, transportsSupported, type LabelPrinter, type Transport,
 } from "@labebal/core";
 import { appBase } from "../../lib/base";
@@ -12,7 +12,7 @@ import type { StationView } from "./model";
 import { applyView, deviceKey, planTile, tileIssue, type Tile } from "./print-plan";
 import { sendTap } from "./print-tap";
 
-type LocalLink = Transport | "brother";
+type LocalLink = Transport | "brother" | "phomemo";
 type Entry = { tile?: Tile; page?: FrozenCopy; issue?: string };
 const disconnected = disconnectedSnapshot("station");
 const empty = () => disconnected;
@@ -22,7 +22,7 @@ const message = (error: unknown) => error instanceof Error ? error.message : Str
 function localLinks() {
   const { bluetooth, serial } = transportsSupported();
   const links: LocalLink[] = [];
-  if (bluetooth) links.push("bluetooth");
+  if (bluetooth) links.push("bluetooth", "phomemo");
   if (serial) links.push("serial", "brother");
   return links;
 }
@@ -63,9 +63,9 @@ export function useStationPrinter(view: StationView | null) {
     if (active.current || !transports.includes(transport)) throw new Error("Choose an available printer connection.");
     active.current = true;
     setPairing(true);
-    const next = transport === "brother" ? new BrotherPtPrinter("station") : new PrinterConnection("station");
+    const next = transport === "brother" ? new BrotherPtPrinter("station") : transport === "phomemo" ? new PhomemoPrinter("station") : new PrinterConnection("station");
     try {
-      await next.connect(transport === "brother" ? "serial" : transport);
+      await next.connect(transport === "brother" ? "serial" : transport === "phomemo" ? "bluetooth" : transport);
       const s = next.getSnapshot();
       if (!s.connected || !findPrinter(s.model)) throw new Error(s.error || "Choose a supported printer.");
       setLocal(next);
@@ -86,7 +86,7 @@ export function useStationPrinter(view: StationView | null) {
     let stopped = false;
     poll.current = null;
     setStatusError("");
-    if (!printer || printer.family === "niimbot") return;
+    if (!printer || printer.family === "niimbot" || printer.family === "phomemo") return;
     function refresh() {
       if (!printer || active.current || poll.current || document.hidden) return;
       const connected = printer.getSnapshot().connected;

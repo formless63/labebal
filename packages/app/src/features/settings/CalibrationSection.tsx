@@ -63,7 +63,7 @@ export function CalibrationSection() {
         const ctx = { settings: { ...settings, printer: model, sizeId: size.id, density: d }, printer, size };
         await printAlignment(p.connection, ctx, off, tryTask);
       }
-      toast.success(levels.length > 1 ? `Printed ${levels.length} test patterns` : "Printed a test pattern");
+      toast.success(printer.family === "phomemo" ? "Sent a test pattern" : levels.length > 1 ? `Printed ${levels.length} test patterns` : "Printed a test pattern");
     } catch (e) {
       toast.error(String(e));
     }
@@ -120,7 +120,7 @@ export function CalibrationSection() {
         </p>
       )}
 
-      <div className="flex flex-wrap items-start gap-6">
+      {printer.family !== "phomemo" && <div className="flex flex-wrap items-start gap-6">
         <MediaKindPicker
           label={`Label type (${printer.name})`}
           value={modelDefaults?.mediaKind}
@@ -138,7 +138,7 @@ export function CalibrationSection() {
             setTryTask(undefined);
           }}
         />
-      </div>
+      </div>}
 
       <div className="grid gap-4 lg:grid-cols-[1fr_280px]">
         <div className="space-y-2">
@@ -181,12 +181,12 @@ export function CalibrationSection() {
               </SelectContent>
             </Select>
           </div>
-          <div className="flex items-center gap-2">
+          {printer.densityMax > printer.densityMin && <div className="flex items-center gap-2">
             <Switch id="all-levels" checked={allLevels} onCheckedChange={setAllLevels} />
             <UiLabel htmlFor="all-levels" className="font-normal">
               One per darkness level ({printer.densityMin}–{printer.densityMax})
             </UiLabel>
-          </div>
+          </div>}
           <Button disabled={!canPrint} onClick={printPattern} title={canPrint ? "" : `Connect the ${printer.name} first`}>
             <IconPrinter /> Print test pattern
           </Button>
@@ -194,7 +194,7 @@ export function CalibrationSection() {
         </div>
       </div>
 
-      <div className="space-y-2">
+      {printer.densityMax > printer.densityMin && <div className="space-y-2">
         <h3 className="text-sm font-medium">Darkness per stock ({printer.name})</h3>
         <p className="text-xs text-muted-foreground">
           Choosing a stock in the print toolbar sets this darkness. Foil, film and kraft need more heat than white paper.
@@ -238,7 +238,7 @@ export function CalibrationSection() {
             );
           })}
         </div>
-      </div>
+      </div>}
     </div>
   );
 }

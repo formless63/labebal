@@ -201,8 +201,8 @@ packages as `.tgz` files. Point both at the same release, and override the copy
 ```json
 {
   "dependencies": {
-    "@labebal/core": "https://github.com/formless63/labebal/releases/download/v0.5.0/labebal-core-0.5.0.tgz",
-    "@labebal/app": "https://github.com/formless63/labebal/releases/download/v0.5.0/labebal-app-0.5.0.tgz"
+    "@labebal/core": "https://github.com/formless63/labebal/releases/download/v0.6.0/labebal-core-0.6.0.tgz",
+    "@labebal/app": "https://github.com/formless63/labebal/releases/download/v0.6.0/labebal-app-0.6.0.tgz"
   },
   "overrides": { "@labebal/core": "$@labebal/core" }
 }
@@ -215,7 +215,7 @@ for a dependency of a dependency unless told otherwise:
 ```yaml
 blockExoticSubdeps: false
 overrides:
-  "@labebal/core": https://github.com/formless63/labebal/releases/download/v0.5.0/labebal-core-0.5.0.tgz
+  "@labebal/core": https://github.com/formless63/labebal/releases/download/v0.6.0/labebal-core-0.6.0.tgz
 ```
 
 ## Versions

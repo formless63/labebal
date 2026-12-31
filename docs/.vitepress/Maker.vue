@@ -7,11 +7,12 @@ import {
   type LabelPrinter,
   type Transport,
 } from "../../packages/core/src/printer";
-import { PhomemoPrinter, phomemoProfiles } from "../../packages/core/src/phomemo";
-import { stockFor } from "./stock";
+import { PhomemoPrinter } from "../../packages/core/src/phomemo";
 import { BrotherPtPrinter } from "../../packages/core/src/brother";
 import {
-  PRINTERS,
+  findPrinter,
+  stockFor,
+  systemPixels,
   feedOf,
   labelPixels,
   matchRoll,
@@ -41,11 +42,7 @@ const supported = transportsSupported();
 const dialog = ref<HTMLDialogElement>();
 const printer = shallowRef<LabelPrinter>();
 const snapshot = shallowRef<ReturnType<LabelPrinter["getSnapshot"]>>();
-const profile = computed(() =>
-  (printer.value?.family === "phomemo" ? phomemoProfiles : PRINTERS).find(
-    (p) => p.model === snapshot.value?.model,
-  ),
-);
+const profile = computed(() => findPrinter(snapshot.value?.model));
 const direct = computed(() => (snapshot.value?.connected ? profile.value : undefined));
 const busy = ref(false);
 const notice = ref("");
@@ -64,7 +61,7 @@ const size = computed(
 const pixels = computed(() =>
   direct.value
     ? labelPixels(size.value, direct.value)
-    : { w: Math.round(size.value.widthMm * 8), h: Math.round(size.value.heightMm * 8), dpmm: 8 },
+    : systemPixels(size.value.widthMm, size.value.heightMm),
 );
 const canvas = shallowRef<HTMLCanvasElement>();
 const image = ref("");

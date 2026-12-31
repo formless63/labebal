@@ -5,7 +5,7 @@
 <h1 align="center">labebal</h1>
 
 <p align="center">
-  Design and print labels from the browser. Niimbot, Brother P-touch and Zebra.<br>
+  Design and print labels from the browser. Niimbot, Phomemo, Brother P-touch and Zebra.<br>
   <a href="https://formless63.github.io/labebal/">Make a label</a> ·
   <a href="https://formless63.github.io/labebal/overview">Docs</a> ·
   <a href="https://formless63.github.io/labebal/guide/start">Get started</a> ·

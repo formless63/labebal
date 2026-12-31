@@ -86,7 +86,7 @@ export function LabelEditor({ lib, label }: { lib: Library; label: Label }) {
   async function printNow() {
     try {
       await printLabels(lib, [{ label, qty }], { settings, printer, size }, { seqStart });
-      toast.success(`Printed ${qty} × ${label.name}`);
+      toast.success(`${printer.family === "phomemo" ? "Sent" : "Printed"} ${qty} × ${label.name}`);
     } catch (e) {
       toast.error(String(e));
     }

@@ -7,7 +7,7 @@
  */
 import { useEffect } from "react";
 import { IconTrash } from "@tabler/icons-react";
-import { PRINT_TASK_NAMES, sizesFor, type PrintTaskName, type PrinterSnapshot } from "@labebal/core";
+import { PRINT_TASK_NAMES, findPrinter, sizesFor, type PrintTaskName, type PrinterSnapshot } from "@labebal/core";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { Label as UiLabel } from "../../components/ui/label";
@@ -68,6 +68,7 @@ export function PrinterProfileEditor({ snapshot, primary }: { snapshot: PrinterS
   const sizes = sizesFor(model);
   const modelOffset = offsetFor(settings, model);
   const modelTask = models[model]?.printTask;
+  const phomemo = findPrinter(model)?.family === "phomemo";
 
   return (
     <div className="space-y-3 rounded-lg border bg-muted/30 p-3">
@@ -84,7 +85,7 @@ export function PrinterProfileEditor({ snapshot, primary }: { snapshot: PrinterS
               hint="The first printer uses the size chosen in the print toolbar. Other printers use the size set here (or the one their roll's tag reports)."
               value={profile?.sizeId && sizes.some((z) => z.id === profile.sizeId) ? profile.sizeId : SAME}
               onChange={(v) => save({ sizeId: v === SAME ? undefined : v })}
-              options={[{ value: SAME, label: "From the roll's tag" }, ...sizes.map((z) => ({ value: z.id, label: z.name }))]}
+              options={[{ value: SAME, label: phomemo ? "Use the default size" : "From the roll's tag" }, ...sizes.map((z) => ({ value: z.id, label: z.name }))]}
             />
             <Pick
               label="Stock"
@@ -94,15 +95,15 @@ export function PrinterProfileEditor({ snapshot, primary }: { snapshot: PrinterS
             />
           </>
         )}
-        <MediaKindPicker label="Label type" value={profile?.mediaKind} onChange={(v) => save({ mediaKind: v })} autoText={`Same as all ${shortModel(model)} printers`} />
-        <Pick
+        {!phomemo && <MediaKindPicker label="Label type" value={profile?.mediaKind} onChange={(v) => save({ mediaKind: v })} autoText={`Same as all ${shortModel(model)} printers`} />}
+        {!phomemo && <Pick
           label="Print protocol"
           hint="Only change this if this one printer needs a different protocol than other printers of its model (e.g. older firmware). Try protocols with the test pattern under Printers below."
           value={profile?.printTask ?? SAME}
           onChange={(v) => save({ printTask: v === SAME ? undefined : (v as PrintTaskName) })}
           options={[{ value: SAME, label: `Same as all ${shortModel(model)} (${modelTask ?? "automatic"})` }, ...PRINT_TASK_NAMES.map((n) => ({ value: n, label: n }))]}
           className="w-56"
-        />
+        />}
       </div>
       <OwnPosition printerKey={key} model={model} name={profile?.name} modelOffset={modelOffset} />
     </div>

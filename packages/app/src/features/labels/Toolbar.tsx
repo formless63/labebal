@@ -170,7 +170,8 @@ export function Toolbar() {
         />
         <span className="text-xs text-muted-foreground">mm</span>
       </Field>
-      <Field label="Darkness">
+      {printer.family === "phomemo" && <span className="text-xs text-muted-foreground">12 mm printable band · Check the roll manually</span>}
+      {printer.densityMax > printer.densityMin && <Field label="Darkness">
         <Slider
           className="w-24"
           min={printer.densityMin}
@@ -180,7 +181,7 @@ export function Toolbar() {
           onValueChange={([v]) => set({ density: v })}
         />
         <span className="w-3 text-sm">{settings.density}</span>
-      </Field>
+      </Field>}
       <div className="flex items-center gap-2">
         <Switch id="invert-all" checked={settings.invertAll} onCheckedChange={(v) => set({ invertAll: v })} />
         <UiLabel htmlFor="invert-all" className="text-sm font-normal">

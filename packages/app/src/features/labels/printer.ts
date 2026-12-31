@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import { BUILTIN_FONTS, PrinterRegistry, disconnectedSnapshot, loadFonts, transportsSupported, type LabelPrinter, type PrinterSnapshot } from "@labebal/core";
+import { BUILTIN_FONTS, PhomemoPrinter, PrinterConnection, PrinterRegistry, disconnectedSnapshot, loadFonts, transportsSupported, type LabelPrinter, type PrinterSnapshot } from "@labebal/core";
 import { uploadedFontsReady } from "../fonts/fonts-client";
 
 /** All printers of this browser tab. The first one always exists (single-printer screens use it). */
@@ -28,19 +28,21 @@ export function usePrinters() {
   return useMemo(() => list.map((s) => ({ ...s, connection: printers?.get(s.id) as LabelPrinter })), [list]);
 }
 
-/** Connect one more printer (keeps the ones already connected). Removes the slot again if connecting fails. */
-export async function connectAnotherPrinter(transport: "bluetooth" | "serial") {
-  const free = printers.list().find((c) => !c.getSnapshot().connected && c !== printers.primary);
-  const c = !printers.primary.getSnapshot().connected ? printers.primary : (free ?? printers.add());
-  await c.connect(transport);
-  const s = c.getSnapshot();
-  if (!s.connected) {
-    if (c !== printers.primary) await printers.remove(c.id);
-    // Closing the browser's device picker is not an error worth showing.
-    if (s.error && !/cancel|no device selected/i.test(s.error)) throw new Error(s.error);
-    return null;
+/** Register the new printer only after pairing succeeds. */
+export async function connectAnotherPrinter(link: "bluetooth" | "serial" | "phomemo") {
+  // A dropped Phomemo or Brother link can leave its driver in the first slot.
+  // Always use the driver the user picked, even when replacing a free slot.
+  const device = link === "phomemo" ? new PhomemoPrinter(printers.nextId()) : new PrinterConnection(printers.nextId());
+  try {
+    await device.connect(link === "phomemo" ? "bluetooth" : link);
+    const snapshot = device.getSnapshot();
+    if (snapshot.connected) return printers.use(device);
+    if (snapshot.error && !/cancel|no device selected/i.test(snapshot.error)) throw new Error(snapshot.error);
+  } catch (error) {
+    await device.disconnect();
+    if (!(error instanceof DOMException && error.name === "NotFoundError")) throw error;
   }
-  return c;
+  return null;
 }
 
 /** Load label fonts once; re-renders when ready. */

@@ -60,6 +60,24 @@ export interface PrinterProfile {
   custom?: boolean;
 }
 
+export const phomemoProfiles: PrinterProfile[] = ["D30", "Q30"].map((model) => ({
+  model,
+  name: "Phomemo " + model,
+  family: "phomemo",
+  direction: "left",
+  dpi: 203.2,
+  headDots: 96,
+  maxTapeMm: 15,
+  minTapeMm: 12,
+  minLengthMm: 20,
+  maxLengthMm: 200,
+  thermal: "direct",
+  densityDefault: 1,
+  densityMin: 1,
+  densityMax: 1,
+  unverified: true,
+}));
+
 export const PRINTERS: PrinterProfile[] = [
   { model: "N1", name: "Niimbot N1 / B18", dpi: 203, headDots: 96, direction: "left", densityMin: 1, densityMax: 3, densityDefault: 2, rfid: true, maxTapeMm: 15, family: "niimbot", thermal: "transfer" },
   // headDots: the real M2 reports a 576-dot printhead (docs/printers/m2-probe.json); niimbluelib's table says 567.
@@ -70,6 +88,7 @@ export const PRINTERS: PrinterProfile[] = [
   { model: "D110", name: "Niimbot D110", dpi: 203, headDots: 96, direction: "left", densityMin: 1, densityMax: 3, densityDefault: 2, minTapeMm: 8, maxTapeMm: 15, minLengthMm: 20, maxLengthMm: 200, family: "niimbot", thermal: "direct", unverified: true },
   // Brother P-touch (TZe tape, ink in the cassette): 180 dpi, 128 pins, tape up to 24 mm. No darkness control.
   { model: "PT-D610BT", name: "Brother PT-D610BT", dpi: 180, headDots: 128, direction: "left", densityMin: 1, densityMax: 1, densityDefault: 1, maxTapeMm: 24, family: "brother-pt", thermal: "transfer", ink: "cassette" },
+  ...phomemoProfiles,
 ];
 
 export interface LabelSize {
@@ -110,18 +129,49 @@ export interface LabelSize {
   tags?: string[];
 }
 
-/** N1: 14 mm tape-style labels, long side along the feed. M2: die-cut labels, width across the head. */
+// Lengths along the feed, indexed by the physical width of the roll.
+// Keep the dimensions in reading orientation throughout the editor.
+const rolls = [
+  [10, 20, 25, 30, 40],
+  [12, 20, 25, 30, 40, 50, 60],
+  [14, 22, 25, 28, 30, 40, 50, 60, 75, 100],
+  [15, 25, 30, 40, 50, 60],
+  [20, 30, 40, 50, 60],
+  [25, 40, 50, 60],
+  [30, 40, 50, 60],
+  [40, 40, 50, 60],
+  [50, 50, 80, 100],
+  [150, 100],
+];
+
+/** Presets for browser printing and export, independent of any paired device. */
+export const systemSizes: LabelSize[] = rolls.flatMap(([heightMm, ...lengths]) =>
+  lengths.map((widthMm): LabelSize => ({
+    id: widthMm + "x" + heightMm, name: widthMm + " × " + heightMm + " mm",
+    widthMm, heightMm, printer: "system", feed: "top",
+  })),
+);
+
+// Shared roll IDs preserve saved designs, stock counts, and existing RFID links.
+const narrowCapacity: Record<string, number> = {
+  "22x14": 260, "28x14": 210, "30x14": 210, "40x14": 160, "50x14": 130,
+  "60x14": 110, "75x14": 90, "100x14": 65, "40x12": 160,
+};
+const narrowRolls = systemSizes
+  .filter(s => s.heightMm >= 12 && s.heightMm <= 15)
+  .map((s): LabelSize => ({
+    printer: "N1", id: `n1-${s.heightMm}x${s.widthMm}`, feed: "left",
+    widthMm: s.widthMm, heightMm: s.heightMm,
+    group: `${s.heightMm} mm`, name: `${s.heightMm} × ${s.widthMm} mm`,
+    ...(narrowCapacity[s.id] && { perRoll: narrowCapacity[s.id] }),
+    ...(["22x14", "30x14", "40x14", "50x14"].includes(s.id) && { common: true }),
+    ...(s.id === "40x14" && { tags: ["akro-mils", "drawer", "small drawer"] }),
+  }));
+
 export const SIZES: LabelSize[] = [
-  // N1 / B18: 14 mm wide rolls (12 mm printable), length along the feed.
-  { id: "n1-14x22", common: true, printer: "N1", name: "14 × 22 mm", widthMm: 22, heightMm: 14, perRoll: 260, group: "14 mm" },
-  { id: "n1-14x28", printer: "N1", name: "14 × 28 mm", widthMm: 28, heightMm: 14, perRoll: 210, group: "14 mm" },
-  { id: "n1-14x30", common: true, printer: "N1", name: "14 × 30 mm", widthMm: 30, heightMm: 14, perRoll: 210, group: "14 mm" },
-  { id: "n1-14x40", common: true, printer: "N1", name: "14 × 40 mm", widthMm: 40, heightMm: 14, perRoll: 160, group: "14 mm", tags: ["akro-mils","drawer","small drawer"] },
-  { id: "n1-14x50", common: true, printer: "N1", name: "14 × 50 mm", widthMm: 50, heightMm: 14, perRoll: 130, group: "14 mm" },
-  { id: "n1-14x60", printer: "N1", name: "14 × 60 mm", widthMm: 60, heightMm: 14, perRoll: 110, group: "14 mm" },
-  { id: "n1-14x75", printer: "N1", name: "14 × 75 mm", widthMm: 75, heightMm: 14, perRoll: 90, group: "14 mm" },
-  { id: "n1-14x100", printer: "N1", name: "14 × 100 mm", widthMm: 100, heightMm: 14, perRoll: 65, group: "14 mm" },
-  { id: "n1-12x40", printer: "N1", name: "12 × 40 mm", widthMm: 40, heightMm: 12, perRoll: 160, group: "12 mm" },
+  // Keep the original first size as the default for existing workspaces.
+  ...narrowRolls.filter(s => s.heightMm === 14),
+  ...narrowRolls.filter(s => s.heightMm !== 14),
   // M2 die-cut, small (parts bins)
   { id: "m2-20x10", common: true, printer: "M2_H", name: "20 × 10 mm", widthMm: 20, heightMm: 10, perRoll: 400, group: "Small" },
   { id: "m2-25x10", common: true, printer: "M2_H", name: "25 × 10 mm", widthMm: 25, heightMm: 10, perRoll: 400, group: "Small" },
@@ -418,6 +468,7 @@ export const feedOf = (s: LabelSize): "left" | "top" => s.feed ?? printerFor(s.p
 export const tapeWidthMm = (s: LabelSize) => (feedOf(s) === "left" ? s.heightMm : s.widthMm);
 /** The roll fits in this printer (anything wider than the head is simply not printed at the edges). */
 export function sizeFits(s: LabelSize, p: PrinterProfile) {
+  if (p.family === "phomemo" && (feedOf(s) !== "left" || (s.printableMm ?? s.heightMm) < 12)) return false;
   const width = tapeWidthMm(s);
   const length = feedLengthMm(s);
   return width <= p.maxTapeMm + 0.01 && width >= (p.minTapeMm ?? 0) - 0.01
@@ -427,7 +478,7 @@ export function sizeFits(s: LabelSize, p: PrinterProfile) {
 /** A size belongs to this printer: made for the model, or for its whole family ("zpl" sizes on every ZPL printer). */
 const ownSize = (s: LabelSize, p: PrinterProfile) => {
   // Reuse the same physical sizes so existing board tiles work across printers.
-  const range = p.model === "B1" ? "M2_H" : p.model === "D110" ? "N1" : p.model;
+  const range = p.model === "B1" ? "M2_H" : (p.model === "D110" || p.family === "phomemo") ? "N1" : p.model;
   return sizeFits(s, p) && (s.printer === p.model || s.printer === range || (familyOf(p) !== "niimbot" && s.printer === familyOf(p)));
 };
 /** Sizes sold for this printer, plus custom sizes that fit it. */
@@ -435,6 +486,15 @@ export const sizesFor = (model: string) => {
   const p = printerFor(model);
   return allSizes().filter((s) => ownSize(s, p) || (s.custom && sizeFits(s, p)));
 };
+/** Rectangular presets for quick printing, in reading orientation. */
+export function stockFor(profile?: PrinterProfile): LabelSize[] {
+  if (!profile) return systemSizes;
+  const sizes = sizesFor(profile.model).filter(s => !s.kind || s.kind === "die-cut");
+  return profile.direction === "left"
+    ? sizes.sort((a, b) => a.heightMm - b.heightMm || a.widthMm - b.widthMm)
+    : sizes;
+}
+
 /**
  * Sizes made for other printers that also fit this one (e.g. N1 14 mm rolls in
  * an M2). Only within the same kind of media: TZe tape fits only P-touch printers.
@@ -666,4 +726,9 @@ export function addUsage(
 ): Record<string, ConsumableUsage> {
   const prev = map[key] ?? { kind: info.kind, barcode: info.barcode, total: info.total, usedAtStart: info.used, printed: 0, firstSeen: now };
   return { ...map, [key]: { ...prev, total: info.total || prev.total, printed: prev.printed + Math.max(0, n), lastUsed: now } };
+}
+
+/** Generic system printers and PNG imports use the entire sheet at 8 dots/mm. */
+export function systemPixels(widthMm: number, heightMm: number) {
+  return { w: Math.round(widthMm * 8), h: Math.round(heightMm * 8), dpmm: 8 };
 }

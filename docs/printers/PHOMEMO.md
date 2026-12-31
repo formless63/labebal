@@ -1,13 +1,14 @@
 # Phomemo D30 and Q30
 
-The [online label maker](/) has experimental support for Bluetooth Low Energy
-versions of the D30 and Q30. Physical output has yet to be verified. This
-option is currently available in the public editor only.
+The [online label maker](/) and the installed app (0.6.0 and later) support
+Bluetooth Low Energy versions of the D30 and Q30 experimentally. Physical
+output has yet to be verified. In the installed workspace, use **Connect
+printer → Phomemo D30 / Q30**. On a dedicated station, tap **Pair Phomemo**.
 
 1. Turn on the printer and close any app already connected to it.
 2. In Chrome on Android or a computer with Web Bluetooth, choose **Connect printer → Pair Phomemo via Bluetooth**. Select your D30 or Q30.
 3. Choose the size printed on the roll. A pack marked **12 × 40 mm** uses
-   **40 × 12 mm** in the editor, with the long edge horizontal.
+   **40 × 12 mm** online and **12 × 40 mm** in the installed app, with the long edge horizontal.
 4. Print one copy and check the placement. The editor assumes a 12 mm
    printable band even on 14 or 15 mm stock. It cannot detect the roll.
 

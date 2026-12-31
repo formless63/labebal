@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { feedOf, findPrinter, labelPixels, sizeById, stockFor, usableSizes } from "../src/media";
 import { phomemoRaster } from "../src/phomemo";
 
 it("rotates a 40 mm label onto the 96-dot head and encodes the feed length little endian", () => {
@@ -16,4 +17,17 @@ it("rotates a 40 mm label onto the 96-dot head and encodes the feed length littl
 
 it("rejects a full 14 mm image instead of silently cutting off its edges", () => {
   expect(() => phomemoRaster({ w: 320, h: 112, dots: new Uint8Array(320 * 112) })).toThrow("12 mm");
+});
+
+
+it.each(["D30", "Q30"])("registers %s with the shared narrow stock and a 96-dot band", (model) => {
+  const printer = findPrinter(model)!;
+  expect(printer.family).toBe("phomemo");
+  const expected = stockFor().filter(s => [12, 14, 15].includes(s.heightMm));
+  expect(stockFor(printer).map(s => [s.widthMm, s.heightMm])).toEqual(expected.map(s => [s.widthMm, s.heightMm]));
+  for (const size of usableSizes(model)) {
+    expect(sizeById(size.id)).toBe(size);
+    expect(feedOf(size)).toBe("left");
+    expect(labelPixels(size, printer)).toMatchObject({ w: size.widthMm * 8, h: 96 });
+  }
 });

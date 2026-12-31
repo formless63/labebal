@@ -37,6 +37,7 @@ import { RunProgress, StoppedRuns } from "../printers/RunControls";
 import { useOnline } from "../pwa/PwaSetup";
 import { onPhone } from "../station/local";
 import { CopiesStepper } from "./CopiesStepper";
+import { SystemOutput } from "./SystemOutput";
 import { useReadiness } from "../station/readiness";
 import { CanvasEditor } from "./CanvasEditor";
 import { areaOf, contentKey, emptyOneOff, isBlank, linksToItself, ONE_OFF_TAG, shouldAsk, suggestedName, withOneOff } from "./doc";
@@ -95,6 +96,7 @@ function Editor({ lib, t, firstIds, onNew }: { lib: Library; t: Template; firstI
   const router = useRouter();
   const qc = useQueryClient();
   const canEdit = useCan("editor");
+  const canPrint = useCan("printer");
   const [mode, setMode] = useState<Mode>("rows");
   const [copies, setCopies] = useState(1);
   const [setup, setSetup] = useState(false);
@@ -137,7 +139,7 @@ function Editor({ lib, t, firstIds, onNew }: { lib: Library; t: Template; firstI
     setPrinting(true);
     try {
       const out = await printLabels(full, [{ label, qty: copies }], ctx, { source });
-      toast.success(`Printed ${out.total} label${out.total === 1 ? "" : "s"}${online ? "" : " (history is sent when back online)"}`);
+      toast.success(`${printer.family === "phomemo" ? "Sent" : "Printed"} ${out.total} label${out.total === 1 ? "" : "s"}${online ? "" : " (history is sent when back online)"}`);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
     } finally {
@@ -281,6 +283,7 @@ function Editor({ lib, t, firstIds, onNew }: { lib: Library; t: Template; firstI
           <p role="status" className="min-w-0 flex-1 truncate text-xs text-muted-foreground max-md:basis-full" title={status.message}>
             {status.message}
           </p>
+          {canPrint && <SystemOutput template={template} label={label} size={size} copies={copies} marginMm={settings.marginMm} invert={invert} disabled={blank || printing} />}
           <CopiesStepper value={copies} onChange={setCopies} />
           <Button className="h-12 text-base max-md:flex-1 md:w-44" disabled={!status.ready || blank || printing} title={blank ? "Nothing on the label yet" : status.message} onClick={() => void print()}>
             <IconPrinter className="size-5" /> {printing || p.busy ? "Printing…" : `Print ${copies}`}

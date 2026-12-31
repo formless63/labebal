@@ -26,3 +26,15 @@ it("transfers physical settings without identifiers, private labels, remote asse
   }
   expect(() => readProfile(file, printerFor("N1"), settings)).toThrow();
 });
+
+it.each(["D30", "Q30"])("round trips %s settings at exactly eight dots per millimetre", (model) => {
+  const printer = printerFor(model);
+  const size = sizeById("n1-15x30")!;
+  const settings = {
+    printer: model, sizeId: size.id, material: "white-dt", ribbon: "black",
+    density: 1, marginMm: 0.5, invertAll: false,
+  };
+  const file = exportProfile({ printer, size, settings }, {});
+  expect(readProfile(file, printer, settings).size).toEqual(size);
+  expect(() => readProfile(file, { ...printer, dpi: 203 }, settings)).toThrow();
+});
