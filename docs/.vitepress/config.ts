@@ -24,7 +24,7 @@ export default defineConfig({
       const html = md.options.html;
       const render = md.render.bind(md);
       md.render = (src, env) => {
-        md.set({ html: ["rest.md", "index.md"].includes(env?.relativePath) || ["guide", "reference"].includes(env?.relativePath?.split("/")[0]) ? html : false });
+        md.set({ html: ["rest.md", "index.md", "overview.md"].includes(env?.relativePath) || ["guide", "reference"].includes(env?.relativePath?.split("/")[0]) ? html : false });
         const out = render(src, env);
         // {{field}} is labebal text here, not a Vue expression.
         return env?.relativePath === "rest.md" ? out : out.replaceAll("{{", "&#123;&#123;");
@@ -38,6 +38,8 @@ export default defineConfig({
     socialLinks: [{ icon: "github", link: "https://github.com/formless63/labebal" }],
     editLink: { pattern: "https://github.com/formless63/labebal/edit/main/docs/:path" },
     nav: [
+      { text: "Label maker", link: "/" },
+      { text: "Overview", link: "/overview" },
       { text: "Guide", link: "/guide/start" },
       { text: "REST API", link: "/rest" },
       { text: "Package API", link: "/reference/app/src/client" },

@@ -7,6 +7,7 @@
     "typedoc": "typedoc",
     "dev": "pnpm openapi && pnpm typedoc && vitepress dev .",
     "build": "pnpm openapi && pnpm typedoc && vitepress build .",
+    "test:pages": "node scripts/pages-browser.mjs",
     "preview": "vitepress preview ."
   },
   "license": "MIT",

@@ -1,0 +1,461 @@
+.maker {
+  --edge: #d9dfdc;
+  --mint: #e0f6ee;
+  --green: #006d55;
+  color-scheme: light;
+  min-height: 100dvh;
+  color: #192822;
+  background: #f7f9f8;
+  font: 550 14px/1.5 var(--vp-font-family-base);
+  & svg {
+    width: 19px;
+    height: 19px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.85;
+    stroke-linejoin: round;
+    stroke-linecap: round;
+    flex: none;
+  }
+  & header {
+    background: white;
+    border-bottom: 1px solid var(--edge);
+  }
+  & header div,
+  .workspace {
+    max-width: 1100px;
+    margin: auto;
+    padding: 0 32px;
+  }
+  & header div,
+  .heading,
+  .format,
+  .actions,
+  .options,
+  .group,
+  .toggle,
+  .icons,
+  .preview div,
+  footer {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  & header div {
+    height: 74px;
+    gap: 26px;
+  }
+  & strong {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 24px;
+    letter-spacing: -1px;
+    font-weight: 780;
+    margin-right: auto;
+  }
+  & strong img {
+    width: 35px;
+  }
+  & a,
+  button {
+    display: inline-flex;
+    justify-content: center;
+    align-items: center;
+    gap: 8px;
+    cursor: pointer;
+  }
+  & header a:hover {
+    color: var(--green);
+  }
+  & h1 {
+    font-size: 34px;
+    letter-spacing: -1.4px;
+    font-weight: 730;
+  }
+  & h2 {
+    font-size: 24px;
+    font-weight: 700;
+  }
+  & .heading {
+    justify-content: space-between;
+    margin: 44px 0 24px;
+  }
+  & button,
+  select,
+  textarea,
+  input[type="number"],
+  .actions a,
+  .group {
+    border: 1px solid var(--edge);
+    background: white;
+    border-radius: 9px;
+    min-height: 44px;
+    padding: 0 13px;
+    color: inherit;
+    font: inherit;
+    min-width: 0;
+  }
+  & button:hover:not(:disabled),
+  .actions a:hover {
+    background: #eff6f3;
+  }
+  & :is(button, select, a, input, textarea):focus-visible {
+    outline: 3px solid #24957a;
+    outline-offset: 1px;
+  }
+  & :disabled:not(fieldset),
+  [aria-disabled="true"] {
+    opacity: 0.48;
+    cursor: default;
+  }
+  & button[aria-pressed="true"] {
+    background: var(--mint);
+    border-color: #51a990;
+    color: var(--green);
+  }
+  & .panels {
+    display: grid;
+    grid-template-columns: 0.94fr 1.16fr;
+    gap: 24px;
+  }
+  & fieldset {
+    margin: 0;
+    min-width: 0;
+    padding: 26px;
+    display: flex;
+    flex-direction: column;
+    gap: 21px;
+  }
+  & section,
+  .editor,
+  dialog {
+    min-width: 0;
+    border: 1px solid var(--edge);
+    background: white;
+    border-radius: 18px;
+    box-shadow: 0 3px 7px #122b2110;
+    overflow: hidden;
+  }
+  & .tabs,
+  .icons {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+  }
+  & .tabs {
+    background: #f0f3f2;
+    padding: 4px;
+    border-radius: 12px;
+  }
+  & .tabs button {
+    background: transparent;
+    border: 0;
+    padding: 0;
+    gap: 7px;
+  }
+  & .tabs [aria-pressed="true"] {
+    background: white;
+    box-shadow: 0 1px 4px #14271f25;
+    color: var(--green);
+  }
+  & textarea,
+  select,
+  input[type="number"] {
+    display: block;
+    width: 100%;
+    margin-top: 8px;
+    font-weight: 450;
+    font-size: 16px;
+    appearance: auto;
+  }
+  & textarea {
+    resize: vertical;
+    padding: 12px;
+    min-height: 98px;
+    font-size: 19px;
+  }
+  & .format {
+    margin-top: -10px;
+    gap: 9px;
+  }
+  & .format select {
+    margin: 0;
+    flex: 1;
+  }
+  & .format b {
+    font-size: 19px;
+    font-weight: 800;
+  }
+  & .group {
+    padding: 0;
+    gap: 0;
+    overflow: hidden;
+    justify-content: space-between;
+    min-width: 135px;
+  }
+  & .group button {
+    border: 0;
+    border-radius: 0;
+    min-height: 42px;
+    padding: 0;
+    width: 44px;
+  }
+  & .icons {
+    grid-template-columns: repeat(7, 1fr);
+    margin-top: 9px;
+    gap: 8px;
+  }
+  & .icons button {
+    padding: 0;
+    min-height: 47px;
+  }
+  & .icons svg {
+    width: 23px;
+    height: 23px;
+  }
+  & .toggle {
+    justify-content: space-between;
+    border-top: 1px solid var(--edge);
+    padding-top: 20px;
+    margin-top: auto;
+    cursor: pointer;
+  }
+  & .toggle input {
+    appearance: none;
+    background: #c7cfcc;
+    padding: 3px;
+    width: 42px;
+    height: 24px;
+    border-radius: 20px;
+    cursor: pointer;
+  }
+  & .toggle input:before {
+    content: "";
+    display: block;
+    background: white;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    box-shadow: 0 1px 3px #0002;
+  }
+  & .toggle input:checked {
+    background: var(--green);
+  }
+  & .toggle input:checked:before {
+    transform: translateX(18px);
+  }
+  & section {
+    display: flex;
+    flex-direction: column;
+  }
+  & .preview {
+    position: relative;
+    display: grid;
+    place-items: center;
+    flex: 1;
+    min-height: 275px;
+    background:
+      radial-gradient(#bfcec8 0.9px, transparent 1px) 0 0/15px 15px,
+      #eaf1ee;
+    border-bottom: 1px solid var(--edge);
+    padding: 54px 0 22px;
+  }
+  & .preview div {
+    position: absolute;
+    inset: 18px 22px auto;
+    color: #445951;
+    gap: 7px;
+  }
+  & .preview span {
+    margin-left: auto;
+    font: 12px var(--vp-font-family-mono);
+  }
+  & .preview img {
+    width: 73%;
+    height: auto;
+    max-height: 205px;
+    object-fit: contain;
+    background: white;
+    box-shadow:
+      0 8px 16px #2238301a,
+      0 2px 4px #22383019;
+    border-radius: 10px;
+  }
+  & .options {
+    gap: 20px;
+    align-items: end;
+  }
+  & .options label {
+    flex: 1;
+    min-width: 0;
+  }
+  & .options .group {
+    margin-top: 8px;
+    font-size: 16px;
+  }
+  & .actions > * {
+    min-height: 50px;
+    font-size: 15px;
+    font-weight: 630;
+    flex: 1;
+  }
+  & button.primary {
+    background: var(--green);
+    border-color: var(--green);
+    color: white;
+    flex: 1.4;
+  }
+  & button.primary:hover:not(:disabled) {
+    background: #005340;
+  }
+  & footer {
+    justify-content: center;
+    color: #5f706a;
+    margin: 24px auto;
+    padding-bottom: 22px;
+    font-size: 13px;
+    gap: 7px;
+    font-weight: 450;
+  }
+  & footer svg {
+    width: 15px;
+  }
+  & dialog {
+    position: fixed;
+    margin: auto;
+    padding: 24px;
+    width: min(440px, 94%);
+    max-height: 90dvh;
+    overflow: auto;
+    color: inherit;
+  }
+  & dialog::backdrop {
+    background: #13251e66;
+  }
+  & dialog .heading {
+    margin: 0 0 20px;
+  }
+  & dialog fieldset {
+    padding: 0;
+    gap: 12px;
+  }
+  & dialog b {
+    display: block;
+    margin-top: 12px;
+  }
+  & p {
+    font-weight: 450;
+    overflow-wrap: anywhere;
+  }
+  & section > p,
+  .preview p {
+    padding: 0 22px 18px;
+  }
+  @media (max-width: 850px) {
+    & .panels {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    & header div,
+    .workspace {
+      max-width: 580px;
+      padding: 0 14px;
+    }
+    & header div {
+      height: 60px;
+      gap: 16px;
+      font-size: 13px;
+    }
+    & strong {
+      font-size: 21px;
+      gap: 6px;
+    }
+    & strong img {
+      width: 30px;
+    }
+    & h1 {
+      font-size: 24px;
+      letter-spacing: -1px;
+    }
+    & .heading {
+      margin: 18px 0 14px;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    & .heading button {
+      padding: 0 9px;
+      font-size: 13px;
+    }
+    & fieldset {
+      padding: 16px;
+      gap: 15px;
+    }
+    & textarea {
+      min-height: 66px;
+      padding: 7px 10px;
+      font-size: 16px;
+    }
+    & .tabs button {
+      font-size: 13px;
+      gap: 4px;
+    }
+    & .toggle {
+      padding-top: 12px;
+    }
+    & .icons {
+      gap: 4px;
+    }
+    & .icons button {
+      min-height: 42px;
+    }
+    & .format {
+      gap: 5px;
+      margin-top: -6px;
+    }
+    & select {
+      padding: 0 5px;
+    }
+    & .preview {
+      min-height: 185px;
+      padding-top: 45px;
+    }
+    & .preview div {
+      inset: 12px 15px auto;
+    }
+    & .actions > * {
+      padding: 0 5px;
+      font-size: 14px;
+    }
+  }
+}
+.paper {
+  display: none;
+}
+@media print {
+  body:has(.paper) > :not(.paper) {
+    display: none !important;
+  }
+  body:has(.paper) {
+    margin: 0;
+    background: white;
+    min-width: 0;
+  }
+  .paper {
+    display: block;
+  }
+  .paper div {
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+    break-inside: avoid;
+  }
+  .paper div + div {
+    break-before: page;
+  }
+  .paper img {
+    max-width: 100%;
+    max-height: 100%;
+  }
+}

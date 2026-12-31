@@ -6,7 +6,8 @@
 
 <p align="center">
   Design and print labels from the browser. Niimbot, Brother P-touch and Zebra.<br>
-  <a href="https://formless63.github.io/labebal/">Docs</a> ·
+  <a href="https://formless63.github.io/labebal/">Make a label</a> ·
+  <a href="https://formless63.github.io/labebal/overview">Docs</a> ·
   <a href="https://formless63.github.io/labebal/guide/start">Get started</a> ·
   <a href="https://formless63.github.io/labebal/rest">REST API</a> ·
   <a href="https://formless63.github.io/labebal/embedding">Embed it</a>
@@ -29,6 +30,16 @@
 - **What you see is what prints.** The preview is the exact dot image sent to the printer, with warnings before you waste a label.
 - **Labels from data.** Spreadsheets, Google Sheets, JSON APIs, rules, counters and a REST API.
 - **Run it or embed it.** One container with its own database, or a React component plus a request handler in your app.
+
+## Make a label online
+
+Open the [label maker](https://formless63.github.io/labebal/) on a phone or computer.
+Choose text, QR code or barcode, then match the size to your roll. Use **Connect printer**
+for supported Niimbot and Brother models, or **Print label** for the system print dialog.
+For app-only printers, use **Save PNG** and import the image in the printer app.
+
+The public editor runs locally in your browser. Reloading clears the design.
+Run the full app below for saved libraries, templates, network printing and automation.
 
 ## Run it
 

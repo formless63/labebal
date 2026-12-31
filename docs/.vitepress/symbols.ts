@@ -1,0 +1,26 @@
+export const artwork = {
+  coffee: "M3 9h14v5a6 6 0 0 1-6 6H9a6 6 0 0 1-6-6zM17 10h2a3 3 0 0 1 0 6h-2M6 3v2m4-2v2m4-2v2",
+  leaf: "M20 3C15 7 3 3 3 14a7 7 0 0 0 7 7C21 21 21 9 20 3ZM3 22l11-11",
+  heart: "M12 21 3 12C-2 5 7 0 12 7c5-7 14-2 9 5Z",
+  star: "M12 2l3 6.5 7 1-5 5 1.2 7L12 18l-6.2 3.5 1.2-7-5-5 7-1Z",
+  bolt: "M14 2 4 14h7l-1 8 10-12h-7Z",
+  box: "M3 7l9-5 9 5v10l-9 5-9-5ZM3 7l9 5 9-5m-9 5v10M8 4l9 5",
+};
+export const paths = {
+  ...artwork,
+  none: "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M6 6l12 12",
+  Text: "M4 7V4h16v3M12 4v16m-4 0h8",
+  "QR code": "M3 3h6v6H3zM15 3h6v6h-6zM3 15h6v6H3zM15 15h2v2h4m-6 3v1m6-1v1",
+  Barcode: "M2 5v14M6 5v14M9 5v14M14 5v14M18 5v14M22 5v14",
+  printer: "M6 8V3h12v5M6 17H2V8h20v9h-4M6 14h12v7H6zM18 11h1",
+  download: "M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5",
+  book: "M12 6Q7 3 2 5v15q5-2 10 1 5-3 10-1V5q-5-2-10 1v15",
+  left: "M3 5h18M3 10h12M3 15h18M3 20h12",
+  center: "M3 5h18M6 10h12M3 15h18M6 20h12",
+  right: "M3 5h18M9 10h12M3 15h18M9 20h12",
+  eye: "M2 12Q12-4 22 12 12 28 2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0",
+  lock: "M5 10h14v11H5zM8 10V7a4 4 0 1 1 8 0v3",
+  plus: "M5 12h14M12 5v14",
+  minus: "M5 12h14",
+  close: "M5 5l14 14M5 19 19 5",
+};
