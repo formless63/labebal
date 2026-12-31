@@ -7,16 +7,16 @@ import {
   type LabelPrinter,
   type Transport,
 } from "../../packages/core/src/printer";
+import { PhomemoPrinter, phomemoProfiles } from "../../packages/core/src/phomemo";
+import { stockFor } from "./stock";
 import { BrotherPtPrinter } from "../../packages/core/src/brother";
 import {
   PRINTERS,
-  sizesFor,
   feedOf,
   labelPixels,
   matchRoll,
   mediaKindById,
   resolveMediaKind,
-  type LabelSize,
 } from "../../packages/core/src/media";
 import { canvasBitmap, encodePng1, toBase64 } from "../../packages/core/src/png";
 import { paths, artwork } from "./symbols";
@@ -41,7 +41,11 @@ const supported = transportsSupported();
 const dialog = ref<HTMLDialogElement>();
 const printer = shallowRef<LabelPrinter>();
 const snapshot = shallowRef<ReturnType<LabelPrinter["getSnapshot"]>>();
-const profile = computed(() => PRINTERS.find((p) => p.model === snapshot.value?.model));
+const profile = computed(() =>
+  (printer.value?.family === "phomemo" ? phomemoProfiles : PRINTERS).find(
+    (p) => p.model === snapshot.value?.model,
+  ),
+);
 const direct = computed(() => (snapshot.value?.connected ? profile.value : undefined));
 const busy = ref(false);
 const notice = ref("");
@@ -49,24 +53,7 @@ const copies = ref(1);
 const selected = ref("40x14");
 const width = ref(40),
   height = ref(14);
-const sizes = computed<LabelSize[]>(() =>
-  direct.value
-    ? sizesFor(direct.value.model).filter((s) => !s.kind || s.kind === "die-cut")
-    : [
-        [30, 12],
-        [40, 14],
-        [40, 20],
-        [50, 25],
-        [60, 40],
-        [100, 150],
-      ].map(([widthMm, heightMm]) => ({
-        id: widthMm + "x" + heightMm,
-        widthMm,
-        heightMm,
-        printer: "system",
-        name: "Custom",
-      })),
-);
+const sizes = computed(() => stockFor(direct.value));
 const size = computed(
   () =>
     sizes.value.find((s) => s.id === selected.value) ??
@@ -113,11 +100,16 @@ watchEffect(async (cleanup) => {
   }
 });
 
+function systemSize() {
+  const { widthMm, heightMm } = size.value;
+  return stockFor().find((s) => s.widthMm === widthMm && s.heightMm === heightMm)?.id ?? "40x14";
+}
+
 let unsubscribe: (() => void) | undefined;
 async function disconnect() {
   unsubscribe?.();
+  if (direct.value) selected.value = systemSize();
   snapshot.value = undefined;
-  selected.value = "40x14";
   await printer.value?.disconnect();
   printer.value = undefined;
 }
@@ -126,15 +118,22 @@ onUnmounted(() => {
   void disconnect();
 });
 
-async function connect(link: Transport, brother = false) {
+async function connect(link: Transport, family: LabelPrinter["family"] = "niimbot") {
   busy.value = true;
   try {
-    await disconnect();
-    const device = brother ? new BrotherPtPrinter("pt") : new PrinterConnection();
+    notice.value = "";
+    const previous = size.value;
+    if (printer.value) await disconnect();
+    const device =
+      family === "phomemo"
+        ? new PhomemoPrinter()
+        : family === "brother-pt"
+          ? new BrotherPtPrinter("pt")
+          : new PrinterConnection();
     printer.value = device;
     const update = () => {
       const next = device.getSnapshot();
-      if (snapshot.value?.connected && !next.connected) selected.value = "40x14";
+      if (snapshot.value?.connected && !next.connected) selected.value = systemSize();
       snapshot.value = next;
     };
     unsubscribe = device.subscribe(update);
@@ -143,7 +142,11 @@ async function connect(link: Transport, brother = false) {
     if (direct.value) {
       const roll = snapshot.value?.roll;
       const match = roll && matchRoll(roll, direct.value);
-      selected.value = sizes.value.find((s) => s.id === match?.sizeId)?.id ?? sizes.value[0].id;
+      const preferred =
+        sizes.value.find((s) => s.id === match?.sizeId) ??
+        sizes.value.find((s) => s.widthMm === previous.widthMm && s.heightMm === previous.heightMm) ??
+        sizes.value.find((s) => s.widthMm === 40 && s.heightMm === 12);
+      selected.value = (preferred ?? sizes.value[0]).id;
       dialog.value?.close();
     }
   } catch (e) {
@@ -160,6 +163,7 @@ async function printLabel() {
   const mediaKind = resolveMediaKind({ sizeId: stock.id, rollType: snapshot.value?.roll?.type });
   busy.value = true;
   try {
+    const transferOnly = direct.value.family === "phomemo";
     const result = await printer.value!.print([{ canvas: canvas.value, name: "Label", qty: copies.value }], {
       density: direct.value.densityDefault,
       direction: feedOf(stock),
@@ -167,7 +171,9 @@ async function printLabel() {
       mediaKind,
       labelType: mediaKindById(mediaKind).labelType,
     });
-    notice.value = `${result.printed} of ${result.total} printed. ${result.error ?? ""}`;
+    notice.value =
+      `${result.printed} of ${result.total} ${transferOnly ? "sent" : "printed"}. ${result.error ?? ""}` +
+      (result.uncertain ? " Check the printer before retrying." : "");
   } catch (e) {
     notice.value = String(e);
   } finally {
@@ -290,6 +296,7 @@ async function printLabel() {
             </div>
             <p v-if="direct">
               Check that the label size matches your roll.
+              <span v-if="direct.family === 'phomemo'">The printable band is 12 mm wide.</span>
               {{ direct.unverified ? "Experimental model. Try one copy first." : "" }}
             </p>
             <div class="actions">
@@ -321,11 +328,18 @@ async function printLabel() {
         <button :disabled="busy" @click="disconnect">Disconnect</button>
       </template>
       <fieldset v-else :disabled="busy">
+        <b>Phomemo D30 / Q30</b>
+        <button v-if="supported.bluetooth" @click="connect('bluetooth', 'phomemo')">
+          Pair Phomemo via Bluetooth
+        </button>
+        <a :href="withBase('/printers/PHOMEMO')" target="_blank" rel="noopener">Phomemo setup guide ↗︎</a>
+        <p v-if="!supported.bluetooth">Web Bluetooth is unavailable here. Use Save PNG with your printer app.</p>
         <b>Niimbot N1 / B18, M2, B1 or D110</b>
         <button v-if="supported.bluetooth" @click="connect('bluetooth')">Connect via Bluetooth</button>
         <button v-if="supported.serial" @click="connect('serial')">Connect via USB serial</button>
         <template v-if="supported.serial"
-          ><b>Brother PT-D610BT</b><button @click="connect('serial', true)">Connect via serial</button></template
+          ><b>Brother PT-D610BT</b
+          ><button @click="connect('serial', 'brother-pt')">Connect via serial</button></template
         >
         <p>For direct pairing, try Chrome on Android for Bluetooth or Chrome or Edge on a computer for serial.</p>
       </fieldset>

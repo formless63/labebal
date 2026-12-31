@@ -35,7 +35,7 @@
 
 Open the [label maker](https://formless63.github.io/labebal/) on a phone or computer.
 Choose text, QR code or barcode, then match the size to your roll. Use **Connect printer**
-for supported Niimbot and Brother models, or **Print label** for the system print dialog.
+for supported Niimbot and Brother models or experimental [Phomemo D30 and Q30](docs/printers/PHOMEMO.md) pairing. Use **Print label** for the system print dialog.
 For app-only printers, use **Save PNG** and import the image in the printer app.
 
 The public editor runs locally in your browser. Reloading clears the design.

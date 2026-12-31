@@ -24,6 +24,31 @@ try {
     const path = fileURLToPath(new URL("../.vitepress/dist/" + name, import.meta.url));
     await route.fulfill({ path: name.includes(".") ? path : path + ".html" });
   });
+  // Exercise the real Web Bluetooth picker, transport and raster code against a fake GATT peripheral.
+  await page.addInitScript(() => {
+    window.packets = [];
+    const writer = {
+      async writeValueWithResponse(bytes) {
+        if (window.failWrite && bytes.length > 10) throw Error("Transfer interrupted");
+        window.packets.push([...bytes]);
+      },
+    };
+    const service = { getCharacteristic: async (id) => (id === 0xff02 ? writer : null) };
+    const server = { getPrimaryService: async (id) => (id === 0xff00 ? service : null) };
+    Object.defineProperty(navigator, "bluetooth", {
+      value: {
+        async requestDevice({ filters, optionalServices }) {
+          const name = window.model + "-1234";
+          if (!filters.some((f) => name.startsWith(f.namePrefix)) || !optionalServices.includes(0xff00))
+            throw Error("Printer excluded by picker");
+          return Object.assign(new EventTarget(), {
+            name,
+            gatt: { connect: async () => server, disconnect() {} },
+          });
+        },
+      },
+    });
+  });
   await page.goto(base);
   const preview = page.getByAltText("Label preview");
   await preview.waitFor().catch(async (e) => {
@@ -60,6 +85,42 @@ try {
   await page.getByText("Connect printer").click();
   await page.getByRole("dialog").waitFor();
   await page.keyboard.press("Escape");
+  const stock = page.getByLabel("Label size");
+  await stock.selectOption("30x15");
+  for (const model of ["D30", "Q30"]) {
+    await page.evaluate((model) => {
+      window.model = model;
+      window.packets = [];
+    }, model);
+    await page.getByText("Connect printer").click();
+    await page.getByText("Pair Phomemo via Bluetooth").click();
+    await page.getByText("Phomemo " + model, { exact: true }).waitFor();
+    assert.equal(await stock.inputValue(), "30x15");
+    assert.equal(await stock.locator('option[value="50x25"]').count(), 0);
+    await page.getByText("240 × 96 dots").waitFor();
+    await page.getByText("Print 2 labels").click();
+    await page.locator("section").getByText(/2 of 2 sent/).waitFor();
+    const packets = await page.evaluate(() => window.packets);
+    for (let i = 0; i < 2; i++) {
+      assert.deepEqual(packets.shift(), [27, 64, 29, 118, 48, 0, 12, 0, 240, 0]);
+      assert.equal(packets.splice(0, 23).flat().length, 240 * 12);
+      assert.deepEqual(packets.shift(), [27, 100, 0]);
+    }
+    assert.equal(packets.length, 0);
+    if (model === "Q30") {
+      await page.evaluate(() => {
+        window.failWrite = true;
+      });
+      await page.getByText("Print 2 labels").click();
+      await page.locator("section").getByText(/Check the printer before retrying/).waitFor();
+    } else {
+      await page.getByText("Phomemo D30", { exact: true }).click();
+      await page.getByText("Disconnect", { exact: true }).click();
+      await page.keyboard.press("Escape");
+    }
+    await page.getByText("Connect printer").waitFor();
+    assert.equal(await stock.inputValue(), "30x15");
+  }
   await page.getByText("Docs", { exact: true }).click();
   await page.getByText("Get started", { exact: true }).first().waitFor();
   assert.deepEqual(errors, []);

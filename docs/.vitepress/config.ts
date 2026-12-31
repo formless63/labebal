@@ -50,6 +50,7 @@ export default defineConfig({
         items: [
           { text: "Get started", link: "/guide/start" },
           { text: "Print labels", link: "/guide/print" },
+          { text: "Phomemo D30 and Q30", link: "/printers/PHOMEMO" },
           { text: "One-tap stations", link: "/guide/stations" },
           { text: "Design labels", link: "/guide/design" },
           { text: "Labels from data", link: "/guide/data" },

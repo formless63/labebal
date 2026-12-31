@@ -25,7 +25,7 @@ export type ThermalKind = "direct" | "transfer";
 export type PrinterThermal = ThermalKind | "both";
 
 /** Printer families (one driver each). */
-export type PrinterFamily = "niimbot" | "brother-pt" | "zpl";
+export type PrinterFamily = "niimbot" | "brother-pt" | "zpl" | "phomemo";
 
 export interface PrinterProfile {
   /** Model id: niimbluelib model name ("N1", "M2_H"), "PT-D610BT", or "zpl:<printer id>" for network printers. */

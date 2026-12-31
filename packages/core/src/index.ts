@@ -18,6 +18,7 @@ export * from "./material";
 export * from "./printer";
 export * from "./zpl-print";
 export * from "./brother";
+export * from "./phomemo";
 export * from "./print-plan";
 export * from "./lbx";
 export * from "./rules";
